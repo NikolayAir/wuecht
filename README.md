@@ -50,10 +50,18 @@ and trailing slash. HTTPS uses standard certificate verification.
 `WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the connection and I/O timeouts in seconds.
 It defaults to 60. A cold start can lengthen the first request to the public demo.
 
-## Run the offline tests
+## Run the offline checks
+
+GitHub Actions runs these checks on pull requests and pushes to `main`.
+Run the same commands locally from the repository root.
 
 ```sh
-uv run --locked python manage.py test
+uv sync --locked
+uv run --locked --offline ruff check .
+uv run --locked --offline ruff format --check .
+uv run --locked --offline python manage.py check
+uv run --locked --offline python manage.py makemigrations --check --dry-run
+uv run --locked --offline python manage.py test
 ```
 
 The tests use controlled OrbiRig responses and a separate SQLite test
