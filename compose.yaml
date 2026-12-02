@@ -1,0 +1,13 @@
+services:
+  web:
+    build: .
+    ports:
+      - "127.0.0.1:${WUECHT_PORT:-8000}:8000"
+    environment:
+      - WUECHT_ORBIRIG_BASE_URL
+      - WUECHT_ORBIRIG_TIMEOUT_SECONDS
+    volumes:
+      - results:/data
+
+volumes:
+  results:
