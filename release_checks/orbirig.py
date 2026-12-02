@@ -58,9 +58,26 @@ class Observation:
     reason: str = ""
 
 
-def _read_verdict(response: httpx.Response) -> tuple[Verdict | None, str]:
+def _reject_json_constant(_: str) -> None:
+    raise ValueError("Invalid JSON numeric constant")
+
+
+def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON object key")
+        result[key] = value
+    return result
+
+
+def _read_verdict(body: bytes) -> tuple[Verdict | None, str]:
     try:
-        document = response.json()
+        document = json.loads(
+            body,
+            parse_constant=_reject_json_constant,
+            object_pairs_hook=_unique_json_object,
+        )
     except (ValueError, RecursionError):
         return None, "Invalid JSON response body."
 
@@ -78,28 +95,33 @@ def check_case(
     started_at: datetime,
 ) -> Observation:
     status = None
+    verdict = None
+    failure = None
     try:
         with client.stream(
             "POST", target, json=case.payload(run_id, started_at)
         ) as response:
             status = response.status_code
-            response.read()
+            body = response.read()
     except httpx.TimeoutException:
-        return Observation(CheckResult.TIMEOUT, status, reason="The request timed out.")
+        failure, reason = CheckResult.TIMEOUT, "The request timed out."
+    except httpx.DecodingError:
+        failure = CheckResult.UNUSABLE_RESPONSE
+        reason = "The response body could not be decoded."
     except httpx.RequestError as exc:
-        return Observation(
-            CheckResult.REQUEST_FAILED,
-            status,
-            reason=f"Transport error ({type(exc).__name__}).",
-        )
+        failure = CheckResult.REQUEST_FAILED
+        reason = f"Transport error ({type(exc).__name__})."
+    else:
+        verdict, reason = _read_verdict(body)
+        if verdict is None:
+            failure = CheckResult.UNUSABLE_RESPONSE
 
-    verdict, reason = _read_verdict(response)
-    if status != case.expected_status:
+    if status is not None and status != case.expected_status:
         return Observation(
             CheckResult.MISMATCH, status, verdict, "Unexpected HTTP status."
         )
-    if verdict is None:
-        return Observation(CheckResult.UNUSABLE_RESPONSE, status, reason=reason)
+    if failure is not None:
+        return Observation(failure, status, verdict, reason)
     if verdict != case.expected_verdict:
         return Observation(
             CheckResult.MISMATCH, status, verdict, "Unexpected OrbiRig verdict."

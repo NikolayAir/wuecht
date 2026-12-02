@@ -14,9 +14,12 @@ FIXTURE_ORIGIN = "https://orbirig.example.test"
 FIXTURE_TARGET = f"{FIXTURE_ORIGIN}/api/verify/observation"
 
 
-class TimedOutBody(httpx.SyncByteStream):
+class FailingBody(httpx.SyncByteStream):
+    def __init__(self, error):
+        self.error = error
+
     def __iter__(self):
-        raise httpx.ReadTimeout("Fixture body timed out")
+        raise self.error
 
 
 @override_settings(ORBIRIG_BASE_URL=f"{FIXTURE_ORIGIN}/", ORBIRIG_TIMEOUT_SECONDS="2.5")
@@ -180,7 +183,9 @@ class ReleaseCheckTests(TestCase):
         with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
             self._run_release(
                 safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
-                nominal_telemetry=httpx.Response(200, stream=TimedOutBody()),
+                nominal_telemetry=httpx.Response(
+                    200, stream=FailingBody(httpx.ReadTimeout("Fixture body timed out"))
+                ),
             )
 
         attempt = CheckAttempt.objects.get(case="telemetry-contradicts")
@@ -210,8 +215,18 @@ class ReleaseCheckTests(TestCase):
         self.assertContains(page, "Unexpected HTTP status.")
 
     def test_unusable_responses_keep_http_status_and_unknown_verdict(self):
-        fixtures = (
-            (httpx.Response(200, text="<html>"), "Invalid JSON response body."),
+        invalid_json = (
+            "<html>",
+            '{"outcome":"FAIL","measurement":NaN}',
+            '{"outcome":"FAIL","measurement":Infinity}',
+            '{"outcome":"FAIL","measurement":-Infinity}',
+            '{"outcome":"PASS","outcome":"FAIL"}',
+            '{"outcome":"FAIL","reading":{"x":1,"x":2}}',
+        )
+        fixtures = tuple(
+            (httpx.Response(200, text=body), "Invalid JSON response body.")
+            for body in invalid_json
+        ) + (
             (
                 httpx.Response(200, json={"verdict": "FAIL"}),
                 "Expected an OrbiRig outcome",
@@ -242,6 +257,58 @@ class ReleaseCheckTests(TestCase):
                 page = self.client.get("/")
                 self.assertContains(page, "Unusable response")
                 self.assertContains(page, attempt.failure_reason)
+
+    def test_decoding_failure_after_http_200_is_unusable(self):
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.Response(
+                    200, stream=FailingBody(httpx.DecodingError("Invalid encoding"))
+                ),
+                nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+            )
+
+        attempt = CheckAttempt.objects.get(case="telemetry-agrees")
+        self.assertEqual(attempt.observed_status, 200)
+        self.assertIsNone(attempt.observed_verdict)
+        self.assertEqual(attempt.result, "unusable_response")
+        self.assertEqual(
+            attempt.failure_reason, "The response body could not be decoded."
+        )
+
+    def test_unexpected_status_takes_precedence_over_a_body_timeout(self):
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.Response(
+                    503, stream=FailingBody(httpx.ReadTimeout("Fixture body timed out"))
+                ),
+                nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+            )
+
+        attempt = CheckAttempt.objects.get(case="telemetry-agrees")
+        self.assertEqual(attempt.observed_status, 503)
+        self.assertIsNone(attempt.observed_verdict)
+        self.assertEqual(attempt.result, "mismatch")
+        self.assertEqual(attempt.failure_reason, "Unexpected HTTP status.")
+
+    def test_invalid_port_stops_before_a_run_or_connection_is_created(self):
+        invalid_authorities = (
+            "localhost:0",
+            "localhost:65536",
+            "localhost:",
+            "[::1]:0",
+        )
+        for authority in invalid_authorities:
+            with (
+                self.subTest(authority=authority),
+                self.settings(ORBIRIG_BASE_URL=f"http://{authority}"),
+                patch(
+                    "release_checks.management.commands.check_release.Client"
+                ) as client,
+            ):
+                with self.assertRaisesMessage(CommandError, "port between 1 and 65535"):
+                    call_command("check_release")
+                client.assert_not_called()
+                self.assertFalse(CheckRun.objects.exists())
 
     def test_transport_failure_is_reported_with_unknown_observations(self):
         with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):

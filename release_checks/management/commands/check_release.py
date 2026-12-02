@@ -1,5 +1,6 @@
 import math
 from time import monotonic_ns
+from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -15,8 +16,22 @@ def _target_url() -> str:
         "WUECHT_ORBIRIG_BASE_URL must be an HTTP or HTTPS origin "
         "such as https://orbirig.example.org."
     )
+    base_url = settings.ORBIRIG_BASE_URL
     try:
-        origin = URL(settings.ORBIRIG_BASE_URL)
+        parts = urlsplit(base_url)
+    except ValueError:
+        raise CommandError(message) from None
+
+    port_message = "WUECHT_ORBIRIG_BASE_URL must use a port between 1 and 65535."
+    try:
+        port = parts.port
+    except ValueError:
+        raise CommandError(port_message) from None
+    if port == 0 or parts.netloc.endswith(":"):
+        raise CommandError(port_message)
+
+    try:
+        origin = URL(base_url)
     except InvalidURL:
         raise CommandError(message) from None
     if (
