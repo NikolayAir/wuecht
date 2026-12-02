@@ -1,0 +1,12 @@
+**
+!Dockerfile
+!.python-version
+!pyproject.toml
+!uv.lock
+!manage.py
+!wuecht/
+!wuecht/**
+!release_checks/
+!release_checks/**
+**/__pycache__/
+**/*.py[cod]

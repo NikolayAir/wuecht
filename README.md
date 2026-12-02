@@ -39,7 +39,50 @@ each attempt and exits with status 1 if either check differs from its
 expectation or cannot be evaluated. A timeout leaves the observed OrbiRig
 verdict unknown. The results are kept in the ignored `db.sqlite3` file.
 
-### Configure OrbiRig
+## Run in Docker
+
+From the repository root, use Docker Compose to build the Python 3.12 image
+from `uv.lock`, apply the Django migrations and start the local report.
+
+```sh
+docker compose up --build -d
+docker compose logs web
+docker compose exec web python manage.py check_release
+```
+
+Open <http://127.0.0.1:8000/> after the server starts. Set `WUECHT_PORT` when
+you need a different host port. Compose publishes the report on loopback.
+
+The web process and `docker compose exec web` use `/data/db.sqlite3` in the
+named `results` volume. The host command uses `db.sqlite3` in the repository
+root by default. `WUECHT_DB_PATH` sets the database path for a Django process.
+`docker compose down` stops the stack and keeps the results volume.
+
+### Verify Docker with a local fixture
+
+Give the verification stack its own Compose project and volume. The fixture
+sends the two expected OrbiRig responses over loopback inside the container.
+
+```sh
+export WUECHT_PORT=18000
+wuecht_project="wuecht-verify-$(date +%s)-$$"
+docker compose -p "$wuecht_project" up --build -d
+curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" exec -T web python manage.py showmigrations
+docker compose -p "$wuecht_project" cp scripts/check_release_with_fixture.py web:/tmp/wuecht-check-release.py
+docker compose -p "$wuecht_project" exec -T web python /tmp/wuecht-check-release.py
+curl -fsS http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" up -d --force-recreate
+curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" down --volumes
+```
+
+The first request shows an empty report. After the fixture run, check the
+report for its run ID, `2 of 2 cases recorded` and both matches. The same
+results appear after recreation. The final command removes the disposable
+verification volume.
+
+## Configure OrbiRig
 
 The command sends `POST /api/verify/observation` to the public OrbiRig demo by
 default. Set `WUECHT_ORBIRIG_BASE_URL` to use another HTTP or HTTPS origin, for
@@ -49,6 +92,7 @@ and trailing slash. HTTPS uses standard certificate verification.
 
 `WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the connection and I/O timeouts in seconds.
 It defaults to 60. A cold start can lengthen the first request to the public demo.
+For Docker, export these settings before running `docker compose up`.
 
 ## Run the offline tests
 
