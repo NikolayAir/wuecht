@@ -1,0 +1,288 @@
+import json
+from datetime import datetime, timedelta
+from io import StringIO
+from unittest.mock import patch
+
+import httpx
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase, override_settings
+
+from .models import CheckAttempt, CheckRun
+
+FIXTURE_ORIGIN = "https://orbirig.example.test"
+FIXTURE_TARGET = f"{FIXTURE_ORIGIN}/api/verify/observation"
+
+
+class TimedOutBody(httpx.SyncByteStream):
+    def __iter__(self):
+        raise httpx.ReadTimeout("Fixture body timed out")
+
+
+@override_settings(ORBIRIG_BASE_URL=f"{FIXTURE_ORIGIN}/", ORBIRIG_TIMEOUT_SECONDS="2.5")
+class ReleaseCheckTests(TestCase):
+    def _run_release(self, *, safe_telemetry, nominal_telemetry):
+        replies = {"SAFE": safe_telemetry, "NOMINAL": nominal_telemetry}
+
+        def respond(request):
+            self.assertEqual(request.method, "POST")
+            self.assertEqual(str(request.url), FIXTURE_TARGET)
+            payload = json.loads(request.content)
+            self.assertEqual(payload["scenario_id"], "nominal_to_safe_mode")
+            executed_at = datetime.fromisoformat(payload["executed_at"])
+            self.assertEqual(executed_at.utcoffset(), timedelta(0))
+            evidence = json.loads(payload["observation_evidence"])
+            self.assertEqual(evidence["evidence_format_version"], 1)
+            self.assertEqual(
+                evidence["command"],
+                {"command_type": "SET_OPERATING_MODE", "target_mode": "SAFE"},
+            )
+            self.assertEqual(evidence["pre_state"], {"operating_mode": "NOMINAL"})
+            self.assertEqual(evidence["acknowledgement"], {"accepted": True})
+            self.assertEqual(evidence["post_state"], {"operating_mode": "SAFE"})
+            reply = replies.pop(evidence["telemetry"]["operating_mode"])
+            if isinstance(reply, httpx.RequestError):
+                raise reply
+            return reply
+
+        def make_client(**options):
+            self.assertEqual(
+                options, {"timeout": 2.5, "verify": True, "follow_redirects": False}
+            )
+            return httpx.Client(transport=httpx.MockTransport(respond), **options)
+
+        output = StringIO()
+        with patch(
+            "release_checks.management.commands.check_release.Client",
+            side_effect=make_client,
+        ):
+            call_command("check_release", stdout=output)
+        return output.getvalue()
+
+    def test_expected_pair_is_saved_and_displayed_as_two_matches(self):
+        output = self._run_release(
+            safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+            nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+        )
+
+        run = CheckRun.objects.get()
+        self.assertEqual(run.target, FIXTURE_TARGET)
+        self.assertIn(f"Both checks matched. Results saved for run {run.pk}.", output)
+        attempts = run.attempts.order_by("pk")
+        self.assertEqual(
+            list(
+                attempts.values_list(
+                    "case",
+                    "expected_status",
+                    "observed_status",
+                    "expected_verdict",
+                    "observed_verdict",
+                    "result",
+                    "failure_reason",
+                )
+            ),
+            [
+                ("telemetry-agrees", 200, 200, "PASS", "PASS", "match", ""),
+                ("telemetry-contradicts", 200, 200, "FAIL", "FAIL", "match", ""),
+            ],
+        )
+        for attempt in attempts:
+            self.assertGreaterEqual(attempt.started_at, run.started_at)
+            self.assertEqual(attempt.started_at.utcoffset(), timedelta(0))
+            self.assertGreaterEqual(attempt.elapsed_ms, 0)
+
+        page = self.client.get("/")
+        self.assertContains(page, str(run.pk))
+        self.assertContains(page, FIXTURE_TARGET)
+        self.assertContains(page, " UTC")
+        self.assertContains(
+            page,
+            "<td><span>HTTP 200</span><span>Verdict PASS</span></td>",
+            count=2,
+            html=True,
+        )
+        self.assertContains(
+            page,
+            "<td><span>HTTP 200</span><span>Verdict FAIL</span></td>",
+            count=2,
+            html=True,
+        )
+        self.assertContains(
+            page,
+            '<strong class="result" data-result="match">Matched</strong>',
+            count=2,
+            html=True,
+        )
+
+    def test_two_pass_verdicts_fail_the_contradictory_check(self):
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+                nominal_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+            )
+
+        attempts = CheckRun.objects.get().attempts.order_by("pk")
+        self.assertEqual(
+            list(
+                attempts.values_list(
+                    "case", "expected_verdict", "observed_verdict", "result"
+                )
+            ),
+            [
+                ("telemetry-agrees", "PASS", "PASS", "match"),
+                ("telemetry-contradicts", "FAIL", "PASS", "mismatch"),
+            ],
+        )
+        page = self.client.get("/")
+        self.assertContains(
+            page,
+            '<strong class="result" data-result="mismatch">Mismatch</strong>',
+            count=1,
+            html=True,
+        )
+        self.assertContains(page, "Unexpected OrbiRig verdict.")
+
+    def test_timeout_saves_unknown_observations_and_the_second_attempt(self):
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.ReadTimeout("Fixture timed out"),
+                nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+            )
+
+        attempts = CheckRun.objects.get().attempts.order_by("pk")
+        self.assertEqual(
+            list(
+                attempts.values_list(
+                    "case", "observed_status", "observed_verdict", "result"
+                )
+            ),
+            [
+                ("telemetry-agrees", None, None, "timeout"),
+                ("telemetry-contradicts", 200, "FAIL", "match"),
+            ],
+        )
+        page = self.client.get("/")
+        self.assertContains(
+            page,
+            "<td><span>HTTP unknown</span><span>Verdict unknown</span></td>",
+            html=True,
+        )
+        self.assertContains(
+            page,
+            '<strong class="result" data-result="timeout">Timeout</strong>',
+            html=True,
+        )
+        self.assertContains(page, "The request timed out.")
+
+    def test_timeout_during_body_read_preserves_the_received_http_status(self):
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+                nominal_telemetry=httpx.Response(200, stream=TimedOutBody()),
+            )
+
+        attempt = CheckAttempt.objects.get(case="telemetry-contradicts")
+        self.assertEqual(attempt.observed_status, 200)
+        self.assertIsNone(attempt.observed_verdict)
+        self.assertEqual(attempt.result, "timeout")
+        self.assertContains(
+            self.client.get("/"),
+            "<td><span>HTTP 200</span><span>Verdict unknown</span></td>",
+            html=True,
+        )
+
+    def test_unexpected_status_fails_with_a_matching_verdict(self):
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+                nominal_telemetry=httpx.Response(503, json={"outcome": "FAIL"}),
+            )
+
+        attempt = CheckAttempt.objects.get(case="telemetry-contradicts")
+        self.assertEqual(attempt.expected_status, 200)
+        self.assertEqual(attempt.observed_status, 503)
+        self.assertEqual(attempt.observed_verdict, "FAIL")
+        self.assertEqual(attempt.result, "mismatch")
+        page = self.client.get("/")
+        self.assertContains(page, "HTTP 503")
+        self.assertContains(page, "Unexpected HTTP status.")
+
+    def test_unusable_responses_keep_http_status_and_unknown_verdict(self):
+        fixtures = (
+            (httpx.Response(200, text="<html>"), "Invalid JSON response body."),
+            (
+                httpx.Response(200, json={"verdict": "FAIL"}),
+                "Expected an OrbiRig outcome",
+            ),
+            (
+                httpx.Response(200, json={"outcome": ["FAIL"]}),
+                "Expected an OrbiRig outcome",
+            ),
+            (
+                httpx.Response(200, json={"outcome": "ERROR"}),
+                "Expected an OrbiRig outcome",
+            ),
+        )
+        for response, reason in fixtures:
+            with self.subTest(body=response.content):
+                with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+                    self._run_release(
+                        safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+                        nominal_telemetry=response,
+                    )
+
+                attempt = CheckAttempt.objects.latest("pk")
+                self.assertEqual(attempt.case, "telemetry-contradicts")
+                self.assertEqual(attempt.observed_status, 200)
+                self.assertIsNone(attempt.observed_verdict)
+                self.assertEqual(attempt.result, "unusable_response")
+                self.assertIn(reason, attempt.failure_reason)
+                page = self.client.get("/")
+                self.assertContains(page, "Unusable response")
+                self.assertContains(page, attempt.failure_reason)
+
+    def test_transport_failure_is_reported_with_unknown_observations(self):
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.ConnectError("Fixture connection failed"),
+                nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+            )
+
+        attempt = CheckAttempt.objects.get(case="telemetry-agrees")
+        self.assertIsNone(attempt.observed_status)
+        self.assertIsNone(attempt.observed_verdict)
+        self.assertEqual(attempt.result, "request_failed")
+        page = self.client.get("/")
+        self.assertContains(page, "Request failed")
+        self.assertContains(page, "Transport error (ConnectError).")
+
+    def test_previous_run_attempts_stay_visible_after_another_run(self):
+        self._run_release(
+            safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+            nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+        )
+        previous = CheckRun.objects.get()
+        self._run_release(
+            safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+            nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+        )
+        latest = CheckRun.objects.exclude(pk=previous.pk).get()
+
+        page = self.client.get("/")
+        self.assertEqual(page.context["latest_run"], latest)
+        self.assertEqual(
+            [attempt.run_id for attempt in page.context["latest_attempts"]],
+            [latest.pk, latest.pk],
+        )
+        self.assertEqual(
+            [attempt.run_id for attempt in page.context["recent_attempts"]],
+            [previous.pk, previous.pk],
+        )
+        self.assertContains(page, str(previous.pk), count=2)
+        self.assertContains(page, str(latest.pk), count=1)
+
+    def test_empty_page_and_read_only_methods(self):
+        self.assertContains(self.client.get("/"), "No checks have run.")
+        self.assertEqual(self.client.head("/").status_code, 200)
+        self.assertEqual(self.client.post("/").status_code, 405)
+        self.assertFalse(CheckRun.objects.exists())

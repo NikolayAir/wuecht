@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Wuecht release checks</title>
+    <style>
+        :root {
+            color: #172332;
+            background: #f4f6f8;
+            font: 1rem/1.5 system-ui, sans-serif;
+        }
+
+        main { max-width: 76rem; margin: 0 auto; padding: 2rem clamp(1rem, 3vw, 2rem); }
+        h1 { margin: 0 0 1.5rem; font-size: clamp(1.75rem, 4vw, 2.5rem); }
+        h2 { margin: 0 0 0.75rem; font-size: 1.125rem; }
+        section {
+            margin: 0 0 1.25rem;
+            padding: 1rem;
+            border: 1px solid #d5dce3;
+            border-radius: 0.5rem;
+            background: #fff;
+        }
+        section > p { margin: 0; }
+        dl { display: flex; flex-wrap: wrap; gap: 0.75rem 1.5rem; margin: 0 0 1rem; }
+        dt { font-weight: 650; }
+        dd { margin: 0; }
+        code { overflow-wrap: anywhere; }
+        .table-scroll { overflow-x: auto; }
+        table { width: 100%; min-width: 44rem; border-collapse: collapse; font-size: 0.875rem; }
+        th, td { padding: 0.625rem 0.75rem; text-align: left; vertical-align: top; }
+        thead { background: #eef2f6; }
+        tbody tr + tr { border-top: 1px solid #d5dce3; }
+        td span, td code { display: block; }
+        .duration { white-space: nowrap; }
+        .detail { color: #4a5967; }
+        .result { color: #923328; }
+        .result[data-result="match"] { color: #245d40; }
+    </style>
+</head>
+<body>
+    <main>
+        <h1>Wuecht release checks</h1>
+        {% if latest_run %}
+            <section aria-labelledby="latest">
+                <h2 id="latest">Latest run</h2>
+                <dl>
+                    <div>
+                        <dt>Started</dt>
+                        <dd>
+                            <time datetime="{{ latest_run.started_at|date:'c' }}">
+                                {{ latest_run.started_at|date:"Y-m-d H:i:s" }} UTC
+                            </time>
+                        </dd>
+                    </div>
+                    <div>
+                        <dt>Run ID</dt>
+                        <dd><code>{{ latest_run.pk }}</code></dd>
+                    </div>
+                    <div>
+                        <dt>Target</dt>
+                        <dd><code>{{ latest_run.target }}</code></dd>
+                    </div>
+                </dl>
+                {% if latest_attempts %}
+                    {% include "release_checks/attempts.html" with attempts=latest_attempts heading="latest" only %}
+                {% else %}
+                    <p>No attempts have been recorded for this run.</p>
+                {% endif %}
+            </section>
+            <section aria-labelledby="recent">
+                <h2 id="recent">Recent attempts from previous runs</h2>
+                {% if recent_attempts %}
+                    {% include "release_checks/attempts.html" with attempts=recent_attempts heading="recent" show_run=True only %}
+                {% else %}
+                    <p>No earlier attempts.</p>
+                {% endif %}
+            </section>
+        {% else %}
+            <p>No checks have run.</p>
+        {% endif %}
+    </main>
+</body>
+</html>

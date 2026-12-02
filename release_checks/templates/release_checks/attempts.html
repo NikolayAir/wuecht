@@ -1,0 +1,46 @@
+<div class="table-scroll" role="region" aria-labelledby="{{ heading }}" tabindex="0">
+    <table>
+        <thead>
+            <tr>
+                <th scope="col">Case</th>
+                <th scope="col">Checked at</th>
+                {% if show_run %}<th scope="col">Run and target</th>{% endif %}
+                <th scope="col">Expected from OrbiRig</th>
+                <th scope="col">Observed from OrbiRig</th>
+                <th scope="col">Wuecht result</th>
+                <th scope="col">Duration</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for attempt in attempts %}
+                <tr>
+                    <th scope="row"><code>{{ attempt.case }}</code></th>
+                    <td>
+                        <time datetime="{{ attempt.started_at|date:'c' }}">
+                            {{ attempt.started_at|date:"Y-m-d H:i:s" }} UTC
+                        </time>
+                    </td>
+                    {% if show_run %}
+                        <td>
+                            <code>{{ attempt.run_id }}</code>
+                            <code class="detail">{{ attempt.run.target }}</code>
+                        </td>
+                    {% endif %}
+                    <td>
+                        <span>HTTP {{ attempt.expected_status }}</span>
+                        <span>Verdict {{ attempt.expected_verdict }}</span>
+                    </td>
+                    <td>
+                        <span>HTTP {{ attempt.observed_status|default_if_none:"unknown" }}</span>
+                        <span>Verdict {{ attempt.observed_verdict|default_if_none:"unknown" }}</span>
+                    </td>
+                    <td>
+                        <strong class="result" data-result="{{ attempt.result }}">{{ attempt.get_result_display }}</strong>
+                        {% if attempt.failure_reason %}<span class="detail">{{ attempt.failure_reason }}</span>{% endif %}
+                    </td>
+                    <td class="duration">{{ attempt.elapsed_ms }} ms</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>
