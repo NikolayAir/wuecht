@@ -1,10 +1,12 @@
 import math
 from asyncio import Runner
+from contextlib import contextmanager
 from time import monotonic_ns
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DatabaseError
 from django.utils import timezone
 from httpx import URL, AsyncClient, InvalidURL
 
@@ -58,9 +60,26 @@ def _timeout() -> float:
     return timeout
 
 
+@contextmanager
+def _database_operation(action: str):
+    try:
+        yield
+    except DatabaseError as exc:
+        database = settings.DATABASES["default"]["NAME"]
+        raise CommandError(
+            f"Could not {action} in SQLite database {database}. SQLite reported {exc}.\n"
+            "Run 'python manage.py migrate' if tables are missing. Check write "
+            "permissions and wait for any active SQLite writer before retrying."
+        ) from exc
+
+
 class Command(BaseCommand):
     help = "Check the configured OrbiRig target and save both synthetic results."
     requires_migrations_checks = True
+
+    def check_migrations(self):
+        with _database_operation("check migrations"):
+            super().check_migrations()
 
     def handle(self, *args, **options):
         target = _target_url()
@@ -70,7 +89,8 @@ class Command(BaseCommand):
         with Runner() as runner:
             client = AsyncClient(timeout=timeout, verify=True, follow_redirects=False)
             try:
-                run = CheckRun.objects.create(target=target)
+                with _database_operation("create a run"):
+                    run = CheckRun.objects.create(target=target)
                 self.stdout.write(f"Run {run.pk} against {target}")
                 for case in CASES:
                     started_at = timezone.now()
@@ -80,18 +100,21 @@ class Command(BaseCommand):
                             client, target, case, run.pk, started_at, timeout=timeout
                         )
                     )
-                    attempt = CheckAttempt.objects.create(
-                        run=run,
-                        case=case.identifier,
-                        started_at=started_at,
-                        expected_status=case.expected_status,
-                        expected_verdict=case.expected_verdict,
-                        observed_status=observation.status,
-                        observed_verdict=observation.verdict,
-                        result=observation.result,
-                        elapsed_ms=(monotonic_ns() - timer) // 1_000_000,
-                        failure_reason=observation.reason,
-                    )
+                    with _database_operation(
+                        f"save {case.identifier} for run {run.pk}"
+                    ):
+                        attempt = CheckAttempt.objects.create(
+                            run=run,
+                            case=case.identifier,
+                            started_at=started_at,
+                            expected_status=case.expected_status,
+                            expected_verdict=case.expected_verdict,
+                            observed_status=observation.status,
+                            observed_verdict=observation.verdict,
+                            result=observation.result,
+                            elapsed_ms=(monotonic_ns() - timer) // 1_000_000,
+                            failure_reason=observation.reason,
+                        )
                     if attempt.result != CheckResult.MATCH:
                         failures += 1
                     self._write_attempt(attempt)
