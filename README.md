@@ -90,9 +90,15 @@ example `https://orbirig.example.org`. Give the origin with an optional port
 and trailing slash. HTTPS uses standard certificate verification.
 [Public demo](https://orbirig-evidence-inspector.onrender.com/)
 
-`WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the connection and I/O timeouts in seconds.
-It defaults to 60. A cold start can lengthen the first request to the public demo.
+`WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the HTTPX operation timeouts and the
+deadline for each HTTP exchange, including the response body. It defaults
+to 60 seconds. A cold start can lengthen the first request to the public demo.
 For Docker, export these settings before running `docker compose up`.
+
+Wuecht requests uncompressed responses and reads at most 64 KiB into its
+response body buffer. A compressed, oversized or malformed response to an
+expected HTTP status is unusable. An unexpected HTTP status takes precedence
+over body errors, and Wuecht records any valid verdict it received.
 
 ## Run the offline checks
 

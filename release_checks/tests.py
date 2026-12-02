@@ -1,3 +1,4 @@
+import gzip
 import json
 from datetime import datetime, timedelta
 from io import StringIO
@@ -14,12 +15,28 @@ FIXTURE_ORIGIN = "https://orbirig.example.test"
 FIXTURE_TARGET = f"{FIXTURE_ORIGIN}/api/verify/observation"
 
 
-class FailingBody(httpx.SyncByteStream):
+class FailingBody(httpx.AsyncByteStream):
     def __init__(self, error):
         self.error = error
 
-    def __iter__(self):
+    async def __aiter__(self):
+        yield b"{"
         raise self.error
+
+
+class RecordingBody(httpx.AsyncByteStream):
+    def __init__(self, chunks):
+        self.chunks = chunks
+        self.chunks_read = 0
+        self.closed = False
+
+    async def __aiter__(self):
+        for chunk in self.chunks:
+            self.chunks_read += 1
+            yield chunk
+
+    async def aclose(self):
+        self.closed = True
 
 
 @override_settings(ORBIRIG_BASE_URL=f"{FIXTURE_ORIGIN}/", ORBIRIG_TIMEOUT_SECONDS="2.5")
@@ -30,6 +47,7 @@ class ReleaseCheckTests(TestCase):
         def respond(request):
             self.assertEqual(request.method, "POST")
             self.assertEqual(str(request.url), FIXTURE_TARGET)
+            self.assertEqual(request.headers["Accept-Encoding"], "identity")
             payload = json.loads(request.content)
             self.assertEqual(payload["scenario_id"], "nominal_to_safe_mode")
             executed_at = datetime.fromisoformat(payload["executed_at"])
@@ -46,17 +64,23 @@ class ReleaseCheckTests(TestCase):
             reply = replies.pop(evidence["telemetry"]["operating_mode"])
             if isinstance(reply, BaseException):
                 raise reply
+            if reply.is_stream_consumed:
+                return httpx.Response(
+                    reply.status_code,
+                    headers=reply.headers,
+                    stream=httpx.ByteStream(reply.content),
+                )
             return reply
 
         def make_client(**options):
             self.assertEqual(
                 options, {"timeout": 2.5, "verify": True, "follow_redirects": False}
             )
-            return httpx.Client(transport=httpx.MockTransport(respond), **options)
+            return httpx.AsyncClient(transport=httpx.MockTransport(respond), **options)
 
         output = StringIO()
         with patch(
-            "release_checks.management.commands.check_release.Client",
+            "release_checks.management.commands.check_release.AsyncClient",
             side_effect=make_client,
         ):
             call_command("check_release", stdout=output)
@@ -302,13 +326,60 @@ class ReleaseCheckTests(TestCase):
                 self.subTest(authority=authority),
                 self.settings(ORBIRIG_BASE_URL=f"http://{authority}"),
                 patch(
-                    "release_checks.management.commands.check_release.Client"
+                    "release_checks.management.commands.check_release.AsyncClient"
                 ) as client,
             ):
                 with self.assertRaisesMessage(CommandError, "port between 1 and 65535"):
                     call_command("check_release")
                 client.assert_not_called()
                 self.assertFalse(CheckRun.objects.exists())
+
+    def test_accepts_a_body_at_the_size_limit(self):
+        verdict = b'{"outcome":"PASS"}'
+        body = verdict.ljust(65536)
+        self._run_release(
+            safe_telemetry=httpx.Response(200, stream=httpx.ByteStream(body)),
+            nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+        )
+        attempt = CheckAttempt.objects.get(case="telemetry-agrees")
+        self.assertEqual(attempt.result, "match")
+        self.assertEqual(attempt.observed_verdict, "PASS")
+
+    def test_abandons_a_body_at_the_first_chunk_over_the_limit(self):
+        body = RecordingBody([b'{"outcome":"PASS"}'.ljust(65536), b" ", b"unused"])
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.Response(200, stream=body),
+                nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+            )
+
+        self.assertEqual(body.chunks_read, 2)
+        self.assertTrue(body.closed)
+        attempt = CheckAttempt.objects.get(case="telemetry-agrees")
+        self.assertEqual(attempt.observed_status, 200)
+        self.assertIsNone(attempt.observed_verdict)
+        self.assertEqual(attempt.result, "unusable_response")
+        self.assertEqual(attempt.failure_reason, "Response body exceeds 64 KiB.")
+
+    def test_rejects_a_compressed_response_before_reading_its_body(self):
+        body = RecordingBody([gzip.compress(b'{"outcome":"PASS"}'.ljust(131072))])
+        with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
+            self._run_release(
+                safe_telemetry=httpx.Response(
+                    200, headers={"Content-Encoding": "gzip"}, stream=body
+                ),
+                nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+            )
+
+        self.assertEqual(body.chunks_read, 0)
+        self.assertTrue(body.closed)
+        attempt = CheckAttempt.objects.get(case="telemetry-agrees")
+        self.assertEqual(attempt.observed_status, 200)
+        self.assertIsNone(attempt.observed_verdict)
+        self.assertEqual(attempt.result, "unusable_response")
+        self.assertEqual(
+            attempt.failure_reason, "Unsupported Content-Encoding. Expected identity."
+        )
 
     def test_transport_failure_is_reported_with_unknown_observations(self):
         with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):

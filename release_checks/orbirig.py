@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -8,6 +9,7 @@ import httpx
 from .models import CheckResult, Verdict
 
 VERIFY_PATH = "/api/verify/observation"
+MAX_RESPONSE_BYTES = 64 * 1024
 
 
 @dataclass(frozen=True)
@@ -71,7 +73,7 @@ def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
     return result
 
 
-def _read_verdict(body: bytes) -> tuple[Verdict | None, str]:
+def _read_verdict(body: bytes | bytearray) -> tuple[Verdict | None, str]:
     try:
         document = json.loads(
             body,
@@ -87,24 +89,56 @@ def _read_verdict(body: bytes) -> tuple[Verdict | None, str]:
     return Verdict(value), ""
 
 
-def check_case(
-    client: httpx.Client,
+class _UnusableBody(Exception):
+    pass
+
+
+async def _read_body(response: httpx.Response) -> bytearray:
+    encodings = response.headers.get_list("Content-Encoding", split_commas=True)
+    if any(encoding.lower() != "identity" for encoding in encodings):
+        raise _UnusableBody("Unsupported Content-Encoding. Expected identity.")
+
+    body = bytearray()
+    async for chunk in response.aiter_raw():
+        if len(body) + len(chunk) > MAX_RESPONSE_BYTES:
+            raise _UnusableBody(
+                f"Response body exceeds {MAX_RESPONSE_BYTES // 1024} KiB."
+            )
+        body.extend(chunk)
+    return body
+
+
+async def check_case(
+    client: httpx.AsyncClient,
     target: str,
     case: Case,
     run_id: UUID,
     started_at: datetime,
+    *,
+    timeout: float,
 ) -> Observation:
     status = None
     verdict = None
     failure = None
     try:
-        with client.stream(
-            "POST", target, json=case.payload(run_id, started_at)
-        ) as response:
-            status = response.status_code
-            body = response.read()
+        async with asyncio.timeout(timeout):
+            async with client.stream(
+                "POST",
+                target,
+                json=case.payload(run_id, started_at),
+                headers={"Accept-Encoding": "identity"},
+            ) as response:
+                status = response.status_code
+                body = await _read_body(response)
+    except TimeoutError:
+        failure, reason = (
+            CheckResult.TIMEOUT,
+            "The request exceeded the total deadline.",
+        )
     except httpx.TimeoutException:
         failure, reason = CheckResult.TIMEOUT, "The request timed out."
+    except _UnusableBody as exc:
+        failure, reason = CheckResult.UNUSABLE_RESPONSE, str(exc)
     except httpx.DecodingError:
         failure = CheckResult.UNUSABLE_RESPONSE
         reason = "The response body could not be decoded."

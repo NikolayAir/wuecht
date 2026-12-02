@@ -1,11 +1,12 @@
 import math
+from asyncio import Runner
 from time import monotonic_ns
 from urllib.parse import urlsplit
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.utils import timezone
-from httpx import URL, Client, InvalidURL
+from httpx import URL, AsyncClient, InvalidURL
 
 from release_checks.models import CheckAttempt, CheckResult, CheckRun
 from release_checks.orbirig import CASES, VERIFY_PATH, check_case
@@ -66,28 +67,36 @@ class Command(BaseCommand):
         timeout = _timeout()
         failures = 0
 
-        with Client(timeout=timeout, verify=True, follow_redirects=False) as client:
-            run = CheckRun.objects.create(target=target)
-            self.stdout.write(f"Run {run.pk} against {target}")
-            for case in CASES:
-                started_at = timezone.now()
-                timer = monotonic_ns()
-                observation = check_case(client, target, case, run.pk, started_at)
-                attempt = CheckAttempt.objects.create(
-                    run=run,
-                    case=case.identifier,
-                    started_at=started_at,
-                    expected_status=case.expected_status,
-                    expected_verdict=case.expected_verdict,
-                    observed_status=observation.status,
-                    observed_verdict=observation.verdict,
-                    result=observation.result,
-                    elapsed_ms=(monotonic_ns() - timer) // 1_000_000,
-                    failure_reason=observation.reason,
-                )
-                if attempt.result != CheckResult.MATCH:
-                    failures += 1
-                self._write_attempt(attempt)
+        with Runner() as runner:
+            client = AsyncClient(timeout=timeout, verify=True, follow_redirects=False)
+            try:
+                run = CheckRun.objects.create(target=target)
+                self.stdout.write(f"Run {run.pk} against {target}")
+                for case in CASES:
+                    started_at = timezone.now()
+                    timer = monotonic_ns()
+                    observation = runner.run(
+                        check_case(
+                            client, target, case, run.pk, started_at, timeout=timeout
+                        )
+                    )
+                    attempt = CheckAttempt.objects.create(
+                        run=run,
+                        case=case.identifier,
+                        started_at=started_at,
+                        expected_status=case.expected_status,
+                        expected_verdict=case.expected_verdict,
+                        observed_status=observation.status,
+                        observed_verdict=observation.verdict,
+                        result=observation.result,
+                        elapsed_ms=(monotonic_ns() - timer) // 1_000_000,
+                        failure_reason=observation.reason,
+                    )
+                    if attempt.result != CheckResult.MATCH:
+                        failures += 1
+                    self._write_attempt(attempt)
+            finally:
+                runner.run(client.aclose())
 
         if failures:
             raise CommandError(
