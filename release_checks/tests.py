@@ -41,7 +41,7 @@ class ReleaseCheckTests(TestCase):
             self.assertEqual(evidence["acknowledgement"], {"accepted": True})
             self.assertEqual(evidence["post_state"], {"operating_mode": "SAFE"})
             reply = replies.pop(evidence["telemetry"]["operating_mode"])
-            if isinstance(reply, httpx.RequestError):
+            if isinstance(reply, BaseException):
                 raise reply
             return reply
 
@@ -95,6 +95,8 @@ class ReleaseCheckTests(TestCase):
         self.assertContains(page, str(run.pk))
         self.assertContains(page, FIXTURE_TARGET)
         self.assertContains(page, " UTC")
+        self.assertContains(page, "2 of 2 cases recorded", count=1)
+        self.assertNotContains(page, "Incomplete run")
         self.assertContains(
             page,
             "<td><span>HTTP 200</span><span>Verdict PASS</span></td>",
@@ -255,6 +257,38 @@ class ReleaseCheckTests(TestCase):
         page = self.client.get("/")
         self.assertContains(page, "Request failed")
         self.assertContains(page, "Transport error (ConnectError).")
+
+    def test_interrupted_run_remains_visible_with_its_recorded_case_count(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self._run_release(
+                safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+                nominal_telemetry=KeyboardInterrupt(),
+            )
+
+        interrupted = CheckRun.objects.get()
+        self.assertEqual(
+            list(
+                interrupted.attempts.values_list("case", "observed_verdict", "result")
+            ),
+            [("telemetry-agrees", "PASS", "match")],
+        )
+        page = self.client.get("/")
+        self.assertContains(page, "Incomplete run", count=1)
+        self.assertContains(page, "1 of 2 cases recorded", count=1)
+        self.assertNotContains(page, "telemetry-contradicts")
+
+        self._run_release(
+            safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+            nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+        )
+        page = self.client.get("/")
+        self.assertContains(page, "2 of 2 cases recorded", count=1)
+        self.assertContains(page, "Incomplete run", count=1)
+        self.assertContains(page, "1 of 2 cases recorded", count=1)
+        self.assertEqual(
+            [attempt.run_id for attempt in page.context["recent_attempts"]],
+            [interrupted.pk],
+        )
 
     def test_previous_run_attempts_stay_visible_after_another_run(self):
         self._run_release(
