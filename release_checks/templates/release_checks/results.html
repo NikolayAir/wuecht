@@ -34,6 +34,7 @@
         td span, td code { display: block; }
         .duration { white-space: nowrap; }
         .detail { color: #4a5967; }
+        .incomplete { display: block; color: #865000; }
         .result { color: #923328; }
         .result[data-result="match"] { color: #245d40; }
     </style>
@@ -61,17 +62,21 @@
                         <dt>Target</dt>
                         <dd><code>{{ latest_run.target }}</code></dd>
                     </div>
+                    <div>
+                        <dt>Progress</dt>
+                        <dd>
+                            {% include "release_checks/run_progress.html" with cases_recorded=latest_attempts|length expected_cases=expected_cases only %}
+                        </dd>
+                    </div>
                 </dl>
                 {% if latest_attempts %}
                     {% include "release_checks/attempts.html" with attempts=latest_attempts heading="latest" only %}
-                {% else %}
-                    <p>No attempts have been recorded for this run.</p>
                 {% endif %}
             </section>
             <section aria-labelledby="recent">
                 <h2 id="recent">Recent attempts from previous runs</h2>
                 {% if recent_attempts %}
-                    {% include "release_checks/attempts.html" with attempts=recent_attempts heading="recent" show_run=True only %}
+                    {% include "release_checks/attempts.html" with attempts=recent_attempts heading="recent" show_run=True expected_cases=expected_cases only %}
                 {% else %}
                     <p>No earlier attempts.</p>
                 {% endif %}

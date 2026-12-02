@@ -1,0 +1,4 @@
+{% if cases_recorded < expected_cases %}
+    <strong class="incomplete">Incomplete run</strong>
+{% endif %}
+<span>{{ cases_recorded }} of {{ expected_cases }} cases recorded</span>
