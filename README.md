@@ -94,10 +94,18 @@ and trailing slash. HTTPS uses standard certificate verification.
 It defaults to 60. A cold start can lengthen the first request to the public demo.
 For Docker, export these settings before running `docker compose up`.
 
-## Run the offline tests
+## Run the offline checks
+
+GitHub Actions runs these checks on pull requests and pushes to `main`.
+Run the same commands locally from the repository root.
 
 ```sh
-uv run --locked python manage.py test
+uv sync --locked
+uv run --locked --offline ruff check .
+uv run --locked --offline ruff format --check .
+uv run --locked --offline python manage.py check
+uv run --locked --offline python manage.py makemigrations --check --dry-run
+uv run --locked --offline python manage.py test
 ```
 
 The tests use controlled OrbiRig responses and a separate SQLite test

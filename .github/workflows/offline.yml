@@ -1,0 +1,36 @@
+name: Offline checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up uv and select Python 3.12
+        uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+        with:
+          version: "0.13.5"
+          python-version: "3.12"
+      - name: Install locked dependencies
+        run: uv sync --locked
+      - name: Lint Python
+        run: uv run --locked --offline ruff check .
+      - name: Check Python formatting
+        run: uv run --locked --offline ruff format --check .
+      - name: Check Django configuration
+        run: uv run --locked --offline python manage.py check
+      - name: Check migration consistency
+        run: uv run --locked --offline python manage.py makemigrations --check --dry-run
+      - name: Run offline tests
+        run: uv run --locked --offline python manage.py test
