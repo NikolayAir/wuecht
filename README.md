@@ -11,6 +11,10 @@ SQLite database. Both requests verify a transition from nominal to safe mode.
 | `telemetry-agrees` | `SAFE` | 200 | `PASS` |
 | `telemetry-contradicts` | `NOMINAL` | 200 | `FAIL` |
 
+![Wuecht report showing two cases recorded, with PASS and FAIL matching their expected verdicts](docs/images/results-page.png)
+
+*Local fixture run showing both checks matching their expected HTTP statuses and OrbiRig verdicts.*
+
 The request uses the observation format published by OrbiRig.
 [Example request](https://github.com/NikolayAir/OrbiRig/blob/main/docs/examples/verify-observation-request.json)
 
@@ -50,8 +54,9 @@ docker compose logs web
 docker compose exec web python manage.py check_release
 ```
 
-Open <http://127.0.0.1:8000/> after the server starts. Set `WUECHT_PORT` when
-you need a different host port. Compose publishes the report on loopback.
+Compose runs Django's development server and publishes the report on
+loopback for local use only. Open <http://127.0.0.1:8000/> after the server
+starts. Set `WUECHT_PORT` when you need a different host port.
 
 The web process and `docker compose exec web` use `/data/db.sqlite3` in the
 named `results` volume. The host command uses `db.sqlite3` in the repository
