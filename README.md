@@ -32,9 +32,9 @@ uv run --locked python manage.py check_release
 uv run --locked python manage.py runserver 127.0.0.1:8000
 ```
 
-The read-only page at <http://127.0.0.1:8000/> shows the latest run and up to 20
-attempts from earlier runs. It shows the number of cases recorded per run and
-marks runs with fewer than two saved cases as incomplete. The command saves
+The read-only page at <http://127.0.0.1:8000/> shows the latest run, up to 20
+earlier attempts and up to 20 earlier runs without saved cases. It shows the
+number of cases recorded per run and marks incomplete runs. The command saves
 each attempt and exits with status 1 if either check differs from its
 expectation or cannot be evaluated. A timeout leaves the observed OrbiRig
 verdict unknown. The results are kept in the ignored `db.sqlite3` file.

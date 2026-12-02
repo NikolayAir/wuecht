@@ -81,6 +81,39 @@
                     <p>No earlier attempts.</p>
                 {% endif %}
             </section>
+            {% if recent_empty_runs %}
+                <section aria-labelledby="recent-empty">
+                    <h2 id="recent-empty">Recent runs without recorded cases</h2>
+                    <div class="table-scroll" role="region" aria-labelledby="recent-empty" tabindex="0">
+                        <table>
+                            <thead>
+                                <tr>
+                                    <th scope="col">Run ID</th>
+                                    <th scope="col">Started</th>
+                                    <th scope="col">Target</th>
+                                    <th scope="col">Progress</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for run in recent_empty_runs %}
+                                    <tr>
+                                        <th scope="row"><code>{{ run.pk }}</code></th>
+                                        <td>
+                                            <time datetime="{{ run.started_at|date:'c' }}">
+                                                {{ run.started_at|date:"Y-m-d H:i:s" }} UTC
+                                            </time>
+                                        </td>
+                                        <td><code>{{ run.target }}</code></td>
+                                        <td>
+                                            {% include "release_checks/run_progress.html" with cases_recorded=0 expected_cases=expected_cases only %}
+                                        </td>
+                                    </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </section>
+            {% endif %}
         {% else %}
             <p>No checks have run.</p>
         {% endif %}
