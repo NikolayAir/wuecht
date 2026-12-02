@@ -11,6 +11,10 @@ SQLite database. Both requests verify a transition from nominal to safe mode.
 | `telemetry-agrees` | `SAFE` | 200 | `PASS` |
 | `telemetry-contradicts` | `NOMINAL` | 200 | `FAIL` |
 
+![Wuecht report showing two cases recorded, with PASS and FAIL matching their expected verdicts](docs/images/results-page.png)
+
+*Local fixture run showing both checks matching their expected HTTP statuses and OrbiRig verdicts.*
+
 The request uses the observation format published by OrbiRig.
 [Example request](https://github.com/NikolayAir/OrbiRig/blob/main/docs/examples/verify-observation-request.json)
 
@@ -50,8 +54,9 @@ docker compose up --build --wait
 docker compose exec web python manage.py check_release
 ```
 
-Open <http://127.0.0.1:8000/> after the server starts. Set `WUECHT_PORT` when
-you need a different host port. Compose publishes the report on loopback.
+Compose runs Django's development server and publishes the report on
+loopback for local use only. Open <http://127.0.0.1:8000/> after the server
+starts. Set `WUECHT_PORT` when you need a different host port.
 
 The web process and `docker compose exec web` use `/data/db.sqlite3` in the
 named `results` volume. The host command uses `db.sqlite3` in the repository
@@ -90,15 +95,21 @@ example `https://orbirig.example.org`. Give the origin with an optional port
 and trailing slash. HTTPS uses standard certificate verification.
 [Public demo](https://orbirig-evidence-inspector.onrender.com/)
 
-`WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the HTTPX operation timeouts and the
-deadline for each HTTP exchange, including the response body. It defaults
-to 60 seconds. A cold start can lengthen the first request to the public demo.
-For Docker, export these settings before running `docker compose up`.
+`WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the HTTPX operation timeouts and a
+cancellation deadline for each HTTP exchange, including the response body.
+It defaults to 60 seconds. The command can exit later than the deadline
+while pending DNS work and connection cleanup finish. Wuecht parses the
+body and saves the attempt after the exchange. A cold start can lengthen
+the first request to the public demo. For Docker, export these settings
+before running `docker compose up`.
 
-Wuecht requests uncompressed responses and reads at most 64 KiB into its
-response body buffer. A compressed, oversized or malformed response to an
-expected HTTP status is unusable. An unexpected HTTP status takes precedence
-over body errors, and Wuecht records any valid verdict it received.
+Wuecht requests uncompressed responses with `Accept-Encoding: identity`
+and rejects compression before reading the body. It accumulates up to
+64 KiB in its response body buffer. Transport buffers and JSON parsing
+use additional memory. A compressed, oversized or malformed response
+with the expected HTTP status is unusable. An unexpected HTTP status
+takes precedence over body errors, and Wuecht records any valid verdict
+it received.
 
 ## Run the offline checks
 
