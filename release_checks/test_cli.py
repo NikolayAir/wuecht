@@ -9,7 +9,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
+from unittest.mock import patch
 
+import certifi
 from django.conf import settings
 from django.test import SimpleTestCase
 
@@ -77,6 +79,8 @@ class ReleaseCheckCLITests(SimpleTestCase):
             "NO_PROXY": "127.0.0.1",
             "no_proxy": "127.0.0.1",
         }
+        self.environment.pop("SSL_CERT_FILE", None)
+        self.environment.pop("SSL_CERT_DIR", None)
 
     def _manage(self, *args):
         return subprocess.run(
@@ -120,6 +124,47 @@ class ReleaseCheckCLITests(SimpleTestCase):
                     [attempt[:3] for attempt in self._latest_attempts()],
                     [(200, "PASS", "match"), (200, *expected)],
                 )
+
+    def test_invalid_ca_configuration_does_not_save_a_run(self):
+        self._migrate()
+        directory = self.database.parent
+        malformed = directory / "malformed-ca.pem"
+        malformed.write_text("invalid fixture certificate\n", encoding="utf-8")
+        for setting, path in (
+            ("SSL_CERT_FILE", directory / "missing-ca.pem"),
+            ("SSL_CERT_FILE", malformed),
+            ("SSL_CERT_DIR", directory / "missing-ca-directory"),
+            ("SSL_CERT_DIR", malformed),
+        ):
+            with self.subTest(setting=setting, path=path.name):
+                with patch.dict(self.environment, {setting: str(path)}):
+                    result = self._manage("check_release", "--no-color")
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 1, output)
+                self.assertIn("CommandError:", result.stderr)
+                self.assertIn(setting, result.stderr)
+                self.assertNotIn("Traceback", output)
+                self.assertNotIn(str(path), output)
+                with closing(sqlite3.connect(self.database)) as db:
+                    self.assertEqual(
+                        db.execute(
+                            "SELECT COUNT(*) FROM release_checks_checkrun"
+                        ).fetchone(),
+                        (0,),
+                    )
+
+    def test_ca_bundle_takes_precedence_over_the_ca_directory(self):
+        self._migrate()
+        self.environment["SSL_CERT_FILE"] = certifi.where()
+        self.environment["SSL_CERT_DIR"] = str(
+            self.database.parent / "missing-ca-directory"
+        )
+        result = self._manage("check_release", "--no-color")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(
+            [attempt[:3] for attempt in self._latest_attempts()],
+            [(200, "PASS", "match"), (200, "FAIL", "match")],
+        )
 
     def test_deadline_stops_a_slow_stream_before_it_can_complete(self):
         self._migrate()

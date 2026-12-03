@@ -1,5 +1,7 @@
 import math
+import os
 from asyncio import Runner
+from pathlib import Path
 from time import monotonic_ns
 from urllib.parse import urlsplit
 
@@ -47,6 +49,26 @@ def _target_url() -> str:
     return str(origin.copy_with(path=VERIFY_PATH))
 
 
+def _create_client(timeout: float) -> AsyncClient:
+    ca_bundle = os.environ.get("SSL_CERT_FILE")
+    ca_directory = None if ca_bundle else os.environ.get("SSL_CERT_DIR")
+    hint = (
+        "Set SSL_CERT_FILE to a readable PEM CA bundle."
+        if ca_bundle
+        else "Set SSL_CERT_DIR to an accessible directory in OpenSSL's hashed CA layout."
+    )
+    message = f"Could not initialise TLS verification. {hint}"
+    try:
+        # OpenSSL can defer looking at the CA directory until a handshake.
+        if ca_directory and not Path(ca_directory).is_dir():
+            raise CommandError(message)
+        return AsyncClient(timeout=timeout, verify=True, follow_redirects=False)
+    except OSError:
+        if ca_bundle or ca_directory:
+            raise CommandError(message) from None
+        raise
+
+
 def _timeout() -> float:
     message = "WUECHT_ORBIRIG_TIMEOUT_SECONDS must be a positive, finite number."
     try:
@@ -68,7 +90,7 @@ class Command(BaseCommand):
         failures = 0
 
         with Runner() as runner:
-            client = AsyncClient(timeout=timeout, verify=True, follow_redirects=False)
+            client = _create_client(timeout)
             try:
                 run = CheckRun.objects.create(target=target)
                 self.stdout.write(f"Run {run.pk} against {target}")
