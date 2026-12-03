@@ -8,6 +8,20 @@ services:
       - WUECHT_ORBIRIG_TIMEOUT_SECONDS
     volumes:
       - results:/data
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - "-c"
+        - |
+          from http.client import HTTPConnection
+
+          connection = HTTPConnection("127.0.0.1", 8000, timeout=2)
+          connection.request("GET", "/")
+          raise SystemExit(connection.getresponse().status != 200)
+      interval: 5s
+      timeout: 3s
+      retries: 12
 
 volumes:
   results:

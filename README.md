@@ -46,11 +46,11 @@ verdict unknown. The results are kept in the ignored `db.sqlite3` file.
 ## Run in Docker
 
 From the repository root, use Docker Compose to build the Python 3.12 image
-from `uv.lock`, apply the Django migrations and start the local report.
+from `uv.lock`, apply the Django migrations and start the local report. The
+`--wait` option waits for HTTP 200 on the report before the command returns.
 
 ```sh
-docker compose up --build -d
-docker compose logs web
+docker compose up --build --wait
 docker compose exec web python manage.py check_release
 ```
 
@@ -71,14 +71,14 @@ sends the two expected OrbiRig responses over loopback inside the container.
 ```sh
 export WUECHT_PORT=18000
 wuecht_project="wuecht-verify-$(date +%s)-$$"
-docker compose -p "$wuecht_project" up --build -d
-curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" up --build --wait
+curl -fsS http://127.0.0.1:18000/
 docker compose -p "$wuecht_project" exec -T web python manage.py showmigrations
 docker compose -p "$wuecht_project" cp scripts/check_release_with_fixture.py web:/tmp/wuecht-check-release.py
 docker compose -p "$wuecht_project" exec -T web python /tmp/wuecht-check-release.py
 curl -fsS http://127.0.0.1:18000/
-docker compose -p "$wuecht_project" up -d --force-recreate
-curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" up --wait --force-recreate
+curl -fsS http://127.0.0.1:18000/
 docker compose -p "$wuecht_project" down --volumes
 ```
 

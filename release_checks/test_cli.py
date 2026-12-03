@@ -186,3 +186,71 @@ class ReleaseCheckCLITests(SimpleTestCase):
             self.assertTrue(
                 closed.wait(timeout=1), f"No EOF or TCP reset during the {mode} body"
             )
+
+    def test_error_before_first_run_names_the_database_and_migration_command(self):
+        result = self._manage("check_release", "--no-color")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"Could not create a run in SQLite database {self.database}", result.stderr
+        )
+        self.assertIn("python manage.py migrate", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_unavailable_database_path_reports_the_failed_migration_check(self):
+        unavailable = self.database.parent / "missing-directory" / "results.sqlite3"
+        self.environment["WUECHT_DB_PATH"] = str(unavailable)
+        result = self._manage("check_release", "--no-color")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn(
+            f"Could not check migrations in SQLite database {unavailable}",
+            result.stderr,
+        )
+        self.assertIn("Check write permissions", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+
+    def test_second_write_failure_reports_the_run_and_preserves_the_first_case(self):
+        self._migrate()
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute(
+                """CREATE TRIGGER reject_second_write
+                BEFORE INSERT ON release_checks_checkattempt
+                WHEN NEW."case" = 'telemetry-contradicts'
+                BEGIN
+                    SELECT RAISE(FAIL, 'fixture write failure');
+                END"""
+            )
+            db.commit()
+
+        result = self._manage("check_release", "--no-color")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        run_line = next(
+            line for line in result.stdout.splitlines() if line.startswith("Run ")
+        )
+        run_id = run_line.split()[1]
+        self.assertIn(
+            f"Could not save telemetry-contradicts for run {run_id}", result.stderr
+        )
+        self.assertIn("fixture write failure", result.stderr)
+        self.assertNotIn("Traceback", result.stderr)
+        self.assertEqual(
+            [attempt[:3] for attempt in self._latest_attempts()],
+            [(200, "PASS", "match")],
+        )
+
+        with closing(sqlite3.connect(self.database)) as db:
+            db.execute("DROP TRIGGER reject_second_write")
+            db.commit()
+        retry = self._manage("check_release", "--no-color")
+        self.assertEqual(retry.returncode, 0, retry.stdout + retry.stderr)
+        self.assertEqual(
+            [attempt[:3] for attempt in self._latest_attempts()],
+            [(200, "PASS", "match"), (200, "FAIL", "match")],
+        )
+        with closing(sqlite3.connect(self.database)) as db:
+            self.assertEqual(
+                db.execute(
+                    "SELECT result FROM release_checks_checkattempt WHERE run_id = ?",
+                    (run_id.replace("-", ""),),
+                ).fetchall(),
+                [("match",)],
+            )
