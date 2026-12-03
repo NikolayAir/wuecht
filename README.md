@@ -95,8 +95,13 @@ example `https://orbirig.example.org`. Give the origin with an optional port
 and trailing slash. HTTPS uses standard certificate verification.
 [Public demo](https://orbirig-evidence-inspector.onrender.com/)
 
+For a custom CA, set `SSL_CERT_FILE` to a readable PEM CA bundle or
+`SSL_CERT_DIR` to an existing OpenSSL hashed CA directory. A non-empty
+`SSL_CERT_FILE` takes precedence. [HTTPX environment variables](https://www.python-httpx.org/environment_variables/)
+
 `WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the HTTPX operation timeouts and a
-cancellation deadline for each HTTP exchange, including the response body.
+cancellation deadline for each exchange, from connection and TLS setup
+through reading the response body.
 It defaults to 60 seconds. The command can exit later than the deadline
 while pending DNS work and connection cleanup finish. Wuecht parses the
 body and saves the attempt after the exchange. A cold start can lengthen
@@ -106,10 +111,12 @@ before running `docker compose up`.
 Wuecht requests uncompressed responses with `Accept-Encoding: identity`
 and rejects compression before reading the body. It accumulates up to
 64 KiB in its response body buffer. Transport buffers and JSON parsing
-use additional memory. A compressed, oversized or malformed response
-with the expected HTTP status is unusable. An unexpected HTTP status
-takes precedence over body errors, and Wuecht records any valid verdict
-it received.
+use additional memory. At the expected HTTP status, Wuecht marks
+compressed or oversized bodies, invalid JSON and invalid verdicts as
+unusable. Transport errors, including a connection closing before the
+declared `Content-Length`, are request failures. Timeouts have their own
+result. An unexpected HTTP status takes precedence over body errors, and
+Wuecht records any valid verdict it received.
 
 ## Run the offline checks
 
