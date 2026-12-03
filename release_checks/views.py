@@ -3,7 +3,6 @@ from django.shortcuts import render
 from django.views.decorators.http import require_safe
 
 from .models import CheckAttempt, CheckRun
-from .orbirig import CASES
 
 RECENT_LIMIT = 20
 
@@ -36,6 +35,5 @@ def results(request):
             "latest_attempts": latest_attempts,
             "recent_attempts": recent_attempts,
             "recent_empty_runs": recent_empty_runs,
-            "expected_cases": len(CASES),
         },
     )

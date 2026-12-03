@@ -43,6 +43,29 @@ each attempt and exits with status 1 if either check differs from its
 expectation or cannot be evaluated. A timeout leaves the observed OrbiRig
 verdict unknown. The results are kept in the ignored `db.sqlite3` file.
 
+## Export a saved run
+
+Apply migrations before recording new runs. Replace the example UUID
+with the ID from the command output or the report page.
+
+```sh
+uv run --locked python manage.py migrate
+uv run --locked python manage.py export_run 00000000-0000-0000-0000-000000000001 > release-check.json
+```
+
+The JSON report records the target URL, start time, check suite and
+planned cases, and the expected and observed values for each attempt.
+It preserves elapsed time and failure reasons. Completion describes
+whether all planned cases were recorded. A complete run can contain
+mismatches or timeouts. Runs saved before suite snapshots keep their
+recorded expectations and report unknown completion.
+
+The report schema and check suite have separate versions.
+`WUECHT_REVISION` can record the full commit SHA of Wuecht at run time.
+`WUECHT_TARGET_RELEASE_LABEL` records a label supplied by the operator.
+The target's verified revision is unknown for the current OrbiRig
+integration. Exporting the same saved state produces the same JSON.
+
 ## Run in Docker
 
 From the repository root, use Docker Compose to build the Python 3.12 image

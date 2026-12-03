@@ -1,4 +1,5 @@
 import math
+import re
 from time import monotonic_ns
 
 from django.conf import settings
@@ -7,7 +8,7 @@ from django.utils import timezone
 from httpx import URL, Client, InvalidURL
 
 from release_checks.models import CheckAttempt, CheckResult, CheckRun
-from release_checks.orbirig import CASES, VERIFY_PATH, check_case
+from release_checks.orbirig import CASES, VERIFY_PATH, check_case, snapshot_suite
 
 
 def _target_url() -> str:
@@ -42,6 +43,13 @@ def _timeout() -> float:
     return timeout
 
 
+def _revision() -> str | None:
+    value = settings.WUECHT_REVISION
+    if value is not None and not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", value):
+        raise CommandError("WUECHT_REVISION must be a full lowercase Git commit SHA.")
+    return value
+
+
 class Command(BaseCommand):
     help = "Check the configured OrbiRig target and save both synthetic results."
     requires_migrations_checks = True
@@ -49,12 +57,25 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         target = _target_url()
         timeout = _timeout()
+        revision = _revision()
+        release_label = settings.TARGET_RELEASE_LABEL
+        if release_label is not None and len(release_label) > 200:
+            raise CommandError(
+                "WUECHT_TARGET_RELEASE_LABEL must be at most 200 characters."
+            )
+        cases = tuple(CASES)
+        run_fields = {
+            "target": target,
+            "check_suite": snapshot_suite(cases),
+            "wuecht_revision": revision,
+            "supplied_release_label": release_label,
+        }
         failures = 0
 
         with Client(timeout=timeout, verify=True, follow_redirects=False) as client:
-            run = CheckRun.objects.create(target=target)
+            run = CheckRun.objects.create(**run_fields)
             self.stdout.write(f"Run {run.pk} against {target}")
-            for case in CASES:
+            for case in cases:
                 started_at = timezone.now()
                 timer = monotonic_ns()
                 observation = check_case(client, target, case, run.pk, started_at)
@@ -76,7 +97,7 @@ class Command(BaseCommand):
 
         if failures:
             raise CommandError(
-                f"{failures} of {len(CASES)} checks failed. Results saved for run {run.pk}."
+                f"{failures} of {len(cases)} checks failed. Results saved for run {run.pk}."
             )
         self.stdout.write(
             self.style.SUCCESS(f"Both checks matched. Results saved for run {run.pk}.")

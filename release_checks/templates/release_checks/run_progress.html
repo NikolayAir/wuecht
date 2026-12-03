@@ -1,4 +1,9 @@
-{% if cases_recorded < expected_cases %}
-    <strong class="incomplete">Incomplete run</strong>
+{% if expected_cases is None %}
+    <strong>Expected cases unknown</strong>
+    <span>{{ cases_recorded }} cases recorded</span>
+{% else %}
+    {% if cases_recorded < expected_cases %}
+        <strong class="incomplete">Incomplete run</strong>
+    {% endif %}
+    <span>{{ cases_recorded }} of {{ expected_cases }} cases recorded</span>
 {% endif %}
-<span>{{ cases_recorded }} of {{ expected_cases }} cases recorded</span>

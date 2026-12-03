@@ -1,0 +1,166 @@
+import json
+from io import StringIO
+from unittest.mock import patch
+from uuid import uuid4
+
+from django.core.management import call_command
+from django.core.management.base import CommandError
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from .models import CheckAttempt, CheckResult, CheckRun, Verdict
+from .orbirig import Observation
+
+COMMAND = "release_checks.management.commands.check_release"
+TARGET = "http://orbirig.example.test"
+OBSERVED_PASS = Observation(CheckResult.MATCH, 200, Verdict.PASS)
+OBSERVED_FAIL = Observation(CheckResult.MATCH, 200, Verdict.FAIL)
+
+
+@override_settings(
+    ORBIRIG_BASE_URL=TARGET, WUECHT_REVISION=None, TARGET_RELEASE_LABEL=None
+)
+class RunReportTests(TestCase):
+    def _run_checks(self, *observations):
+        with patch(f"{COMMAND}.check_case", side_effect=observations):
+            call_command("check_release", stdout=StringIO())
+
+    def _report(self, run_id):
+        stdout = StringIO()
+        call_command("export_run", str(run_id), stdout=stdout)
+        return stdout.getvalue()
+
+    @override_settings(WUECHT_REVISION="a" * 40, TARGET_RELEASE_LABEL="OrbiRig demo")
+    def test_exports_the_selected_run_and_its_versions_deterministically(self):
+        self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
+        selected = CheckRun.objects.get()
+        self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
+        content = self._report(selected.pk)
+        with patch(f"{COMMAND}.CASES", ()), patch("release_checks.orbirig.CASES", ()):
+            self.assertEqual(self._report(selected.pk), content)
+            self.assertContains(self.client.get("/"), "2 of 2 cases recorded")
+        report = json.loads(content)
+
+        self.assertEqual(report["schema_version"], 1)
+        self.assertEqual(report["run_id"], str(selected.pk))
+        self.assertTrue(report["started_at"].endswith("Z"))
+        self.assertEqual(report["wuecht_revision"], "a" * 40)
+        self.assertEqual(
+            report["target"],
+            {
+                "url": TARGET + "/api/verify/observation",
+                "supplied_release_label": "OrbiRig demo",
+                "verified_revision": None,
+            },
+        )
+        self.assertEqual(
+            report["check_suite"],
+            {
+                "id": "orbirig-observation",
+                "version": 1,
+                "cases": [
+                    {
+                        "id": "telemetry-agrees",
+                        "telemetry_mode": "SAFE",
+                        "expected": {"http_status": 200, "verdict": "PASS"},
+                    },
+                    {
+                        "id": "telemetry-contradicts",
+                        "telemetry_mode": "NOMINAL",
+                        "expected": {"http_status": 200, "verdict": "FAIL"},
+                    },
+                ],
+            },
+        )
+        self.assertEqual(
+            report["completion"],
+            {"status": "complete", "expected_cases": 2, "recorded_cases": 2},
+        )
+        attempt = report["attempts"][1]
+        self.assertEqual(attempt["case_id"], "telemetry-contradicts")
+        self.assertEqual(attempt["expected"], {"http_status": 200, "verdict": "FAIL"})
+        self.assertEqual(attempt["observed"], {"http_status": 200, "verdict": "FAIL"})
+        self.assertEqual(attempt["result"], "match")
+        self.assertIsNone(attempt["failure_reason"])
+        self.assertGreaterEqual(attempt["elapsed_ms"], 0)
+        self.assertTrue(attempt["started_at"].endswith("Z"))
+
+    def test_complete_run_preserves_mismatched_and_timed_out_attempts(self):
+        with self.assertRaisesMessage(CommandError, "2 of 2 checks failed"):
+            self._run_checks(
+                Observation(CheckResult.TIMEOUT, 200, reason="Response timed out."),
+                Observation(
+                    CheckResult.MISMATCH, 200, Verdict.PASS, "Unexpected verdict."
+                ),
+            )
+        report = json.loads(self._report(CheckRun.objects.get().pk))
+        self.assertEqual(report["completion"]["status"], "complete")
+        timed_out, mismatch = report["attempts"]
+        self.assertEqual(timed_out["result"], "timeout")
+        self.assertEqual(timed_out["observed"], {"http_status": 200, "verdict": None})
+        self.assertEqual(timed_out["failure_reason"], "Response timed out.")
+        self.assertEqual(mismatch["result"], "mismatch")
+        self.assertEqual(mismatch["observed"], {"http_status": 200, "verdict": "PASS"})
+        self.assertEqual(mismatch["failure_reason"], "Unexpected verdict.")
+
+    def test_incomplete_runs_keep_their_plan_even_after_another_run(self):
+        for observed in ([], [OBSERVED_PASS]):
+            with (
+                self.subTest(recorded=len(observed)),
+                self.assertRaises(KeyboardInterrupt),
+            ):
+                self._run_checks(*observed, KeyboardInterrupt())
+        self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
+        interrupted = CheckRun.objects.order_by("started_at")[:2]
+        for count, run in enumerate(interrupted):
+            with self.subTest(recorded=count):
+                report = json.loads(self._report(run.pk))
+                self.assertEqual(
+                    report["completion"],
+                    {
+                        "status": "incomplete",
+                        "expected_cases": 2,
+                        "recorded_cases": count,
+                    },
+                )
+                self.assertEqual(len(report["check_suite"]["cases"]), 2)
+                self.assertEqual(len(report["attempts"]), count)
+
+    def test_legacy_runs_keep_recorded_expectations_with_unknown_coverage(self):
+        run = CheckRun.objects.create(target=TARGET)
+        CheckAttempt.objects.create(
+            run=run,
+            case="earlier-case",
+            started_at=timezone.now(),
+            expected_status=202,
+            expected_verdict=Verdict.FAIL,
+            result=CheckResult.TIMEOUT,
+            elapsed_ms=23,
+            failure_reason="No response.",
+        )
+        report = json.loads(self._report(run.pk))
+        self.assertIsNone(report["check_suite"])
+        self.assertIsNone(report["wuecht_revision"])
+        self.assertIsNone(report["target"]["supplied_release_label"])
+        self.assertEqual(
+            report["completion"],
+            {"status": "unknown", "expected_cases": None, "recorded_cases": 1},
+        )
+        self.assertEqual(
+            report["attempts"][0]["expected"], {"http_status": 202, "verdict": "FAIL"}
+        )
+        page = self.client.get("/")
+        self.assertContains(page, "Expected cases unknown")
+        self.assertNotContains(page, "1 of 2 cases recorded")
+
+    def test_missing_run_has_no_json_output(self):
+        stdout = StringIO()
+        with self.assertRaisesMessage(CommandError, "No saved release check run"):
+            call_command("export_run", str(uuid4()), stdout=stdout)
+        self.assertEqual(stdout.getvalue(), "")
+
+    @override_settings(WUECHT_REVISION="main")
+    def test_invalid_revision_stops_before_a_run_starts(self):
+        with self.assertRaisesMessage(CommandError, "full lowercase Git commit SHA"):
+            call_command("check_release", stdout=StringIO())
+        self.assertFalse(CheckRun.objects.exists())
