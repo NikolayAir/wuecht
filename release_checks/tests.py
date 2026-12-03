@@ -453,6 +453,45 @@ class ReleaseCheckTests(TestCase):
         self.assertContains(page, str(previous.pk), count=2)
         self.assertContains(page, str(latest.pk), count=1)
 
+    def test_run_interrupted_before_its_first_case_stays_visible(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self._run_release(
+                safe_telemetry=KeyboardInterrupt(),
+                nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+            )
+
+        interrupted = CheckRun.objects.get()
+        self.assertFalse(interrupted.attempts.exists())
+        page = self.client.get("/")
+        self.assertContains(page, str(interrupted.pk), count=1)
+        self.assertContains(page, "0 of 2 cases recorded", count=1)
+        self.assertNotContains(page, "Recent runs without recorded cases")
+
+        self._run_release(
+            safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
+            nominal_telemetry=httpx.Response(200, json={"outcome": "FAIL"}),
+        )
+        page = self.client.get("/")
+        self.assertContains(page, "2 of 2 cases recorded", count=1)
+        self.assertContains(page, "Recent runs without recorded cases", count=1)
+        self.assertContains(page, str(interrupted.pk), count=1)
+        self.assertContains(page, "0 of 2 cases recorded", count=1)
+        self.assertContains(page, "Incomplete run", count=1)
+        self.assertEqual(list(page.context["recent_empty_runs"]), [interrupted])
+
+    def test_only_twenty_earlier_runs_without_attempts_are_displayed(self):
+        start = datetime.fromisoformat("2026-01-01T00:00:00Z")
+        runs = [
+            CheckRun.objects.create(
+                target=FIXTURE_TARGET, started_at=start + timedelta(seconds=index)
+            )
+            for index in range(22)
+        ]
+        page = self.client.get("/")
+        self.assertEqual(page.context["latest_run"], runs[-1])
+        self.assertEqual(list(page.context["recent_empty_runs"]), runs[-2:0:-1])
+        self.assertNotContains(page, str(runs[0].pk))
+
     def test_empty_page_and_read_only_methods(self):
         self.assertContains(self.client.get("/"), "No checks have run.")
         self.assertEqual(self.client.head("/").status_code, 200)
