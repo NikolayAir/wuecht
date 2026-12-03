@@ -1,6 +1,7 @@
 import math
 import re
 from time import monotonic_ns
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -54,6 +55,9 @@ class Command(BaseCommand):
     help = "Check the configured OrbiRig target and save both synthetic results."
     requires_migrations_checks = True
 
+    def add_arguments(self, parser):
+        parser.add_argument("--run-id", type=UUID, help="UUID for the new run.")
+
     def handle(self, *args, **options):
         target = _target_url()
         timeout = _timeout()
@@ -65,6 +69,7 @@ class Command(BaseCommand):
             )
         cases = tuple(CASES)
         run_fields = {
+            "id": options["run_id"] or uuid4(),
             "target": target,
             "check_suite": snapshot_suite(cases),
             "wuecht_revision": revision,

@@ -122,6 +122,26 @@ and trailing slash. HTTPS uses standard certificate verification.
 It defaults to 60. A cold start can lengthen the first request to the public demo.
 For Docker, export these settings before running `docker compose up`.
 
+## Check deployed OrbiRig on demand
+
+After an OrbiRig deployment, open **Check deployed OrbiRig** in GitHub
+Actions and select **Run workflow**. The optional release label is
+recorded as operator-supplied metadata. The job checks the fixed public
+demo and publishes the selected Wuecht commit SHA in its report.
+
+The job uses a fresh SQLite database and exports the UUID it allocated
+for this run. A mismatch or HTTP timeout fails the job and retains the
+JSON artefact. Failure before a run is saved is reported as an
+infrastructure error. If the check process exceeds its time limit after
+saving a run, the job retains the incomplete report where possible.
+
+The workflow driver can be verified without calling the public demo.
+The regression tests run it against a local HTTP fixture.
+
+```sh
+uv run --locked --offline python manage.py test release_checks.test_release_workflow
+```
+
 ## Run the offline checks
 
 GitHub Actions runs these checks on pull requests and pushes to `main`.
