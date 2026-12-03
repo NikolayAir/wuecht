@@ -120,6 +120,23 @@ async def check_case(
     status = None
     verdict = None
     failure = None
+    tcp_stream = None
+
+    async def trace_connection(event, info):
+        nonlocal tcp_stream
+        if event.endswith(".connect_tcp.complete"):
+            tcp_stream = info["return_value"]
+        elif (
+            tcp_stream is not None
+            and event.endswith(".start_tls.failed")
+            and isinstance(info["exception"], asyncio.CancelledError)
+        ):
+            # httpcore 1.0.9 closes on Exception, so CancelledError leaves
+            # the TCP stream open before the pool takes ownership.
+            # The documented trace extension exposes that stream for cleanup.
+            # https://github.com/encode/httpcore/discussions/1128
+            await tcp_stream.aclose()
+
     try:
         async with asyncio.timeout(timeout):
             async with client.stream(
@@ -127,6 +144,7 @@ async def check_case(
                 target,
                 json=case.payload(run_id, started_at),
                 headers={"Accept-Encoding": "identity"},
+                extensions={"trace": trace_connection},
             ) as response:
                 status = response.status_code
                 body = await _read_body(response)

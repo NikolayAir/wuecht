@@ -1,14 +1,14 @@
 import json
 import os
+import select
 import sqlite3
 import subprocess
 import sys
-import time
 from contextlib import closing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from threading import Thread
+from threading import Event, Thread
 
 from django.conf import settings
 from django.test import SimpleTestCase
@@ -36,7 +36,12 @@ class ObservationFixture(BaseHTTPRequestHandler):
             if self.server.drip_interval:
                 for offset in range(len(body)):
                     if offset:
-                        time.sleep(self.server.drip_interval)
+                        readable, _, _ = select.select(
+                            [self.connection], [], [], self.server.drip_interval
+                        )
+                        if readable and self.connection.recv(1) == b"":
+                            self.server.closed_during_body[mode].set()
+                            return
                     self.wfile.write(body[offset : offset + 1])
                     self.wfile.flush()
             else:
@@ -57,6 +62,7 @@ class ReleaseCheckCLITests(SimpleTestCase):
             "NOMINAL": b'{"outcome":"FAIL"}',
         }
         self.server.drip_interval = 0
+        self.server.closed_during_body = {mode: Event() for mode in self.server.bodies}
         worker = Thread(target=self.server.serve_forever)
         worker.start()
         self.addCleanup(worker.join)
@@ -128,3 +134,5 @@ class ReleaseCheckCLITests(SimpleTestCase):
             )
             # The full valid JSON takes over 1.3 seconds to arrive.
             self.assertLess(elapsed, 1250)
+        for mode, closed in self.server.closed_during_body.items():
+            self.assertTrue(closed.wait(timeout=1), f"No EOF during the {mode} body")
