@@ -46,7 +46,10 @@ class ObservationFixture(BaseHTTPRequestHandler):
                     self.wfile.flush()
             else:
                 self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except ConnectionResetError:
+            if self.server.drip_interval:
+                self.server.closed_during_body[mode].set()
+        except BrokenPipeError:
             pass
 
 
@@ -135,4 +138,6 @@ class ReleaseCheckCLITests(SimpleTestCase):
             # The full valid JSON takes over 1.3 seconds to arrive.
             self.assertLess(elapsed, 1250)
         for mode, closed in self.server.closed_during_body.items():
-            self.assertTrue(closed.wait(timeout=1), f"No EOF during the {mode} body")
+            self.assertTrue(
+                closed.wait(timeout=1), f"No EOF or TCP reset during the {mode} body"
+            )
