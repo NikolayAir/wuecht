@@ -46,11 +46,11 @@ verdict unknown. The results are kept in the ignored `db.sqlite3` file.
 ## Run in Docker
 
 From the repository root, use Docker Compose to build the Python 3.12 image
-from `uv.lock`, apply the Django migrations and start the local report.
+from `uv.lock`, apply the Django migrations and start the local report. The
+`--wait` option waits for HTTP 200 on the report before the command returns.
 
 ```sh
-docker compose up --build -d
-docker compose logs web
+docker compose up --build --wait
 docker compose exec web python manage.py check_release
 ```
 
@@ -71,14 +71,14 @@ sends the two expected OrbiRig responses over loopback inside the container.
 ```sh
 export WUECHT_PORT=18000
 wuecht_project="wuecht-verify-$(date +%s)-$$"
-docker compose -p "$wuecht_project" up --build -d
-curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" up --build --wait
+curl -fsS http://127.0.0.1:18000/
 docker compose -p "$wuecht_project" exec -T web python manage.py showmigrations
 docker compose -p "$wuecht_project" cp scripts/check_release_with_fixture.py web:/tmp/wuecht-check-release.py
 docker compose -p "$wuecht_project" exec -T web python /tmp/wuecht-check-release.py
 curl -fsS http://127.0.0.1:18000/
-docker compose -p "$wuecht_project" up -d --force-recreate
-curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" up --wait --force-recreate
+curl -fsS http://127.0.0.1:18000/
 docker compose -p "$wuecht_project" down --volumes
 ```
 
@@ -95,9 +95,28 @@ example `https://orbirig.example.org`. Give the origin with an optional port
 and trailing slash. HTTPS uses standard certificate verification.
 [Public demo](https://orbirig-evidence-inspector.onrender.com/)
 
-`WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the connection and I/O timeouts in seconds.
-It defaults to 60. A cold start can lengthen the first request to the public demo.
-For Docker, export these settings before running `docker compose up`.
+For a custom CA, set `SSL_CERT_FILE` to a readable PEM CA bundle or
+`SSL_CERT_DIR` to an existing OpenSSL hashed CA directory. A non-empty
+`SSL_CERT_FILE` takes precedence. [HTTPX environment variables](https://www.python-httpx.org/environment_variables/)
+
+`WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the HTTPX operation timeouts and a
+cancellation deadline for each exchange, from connection and TLS setup
+through reading the response body.
+It defaults to 60 seconds. The command can exit later than the deadline
+while pending DNS work and connection cleanup finish. Wuecht parses the
+body and saves the attempt after the exchange. A cold start can lengthen
+the first request to the public demo. For Docker, export these settings
+before running `docker compose up`.
+
+Wuecht requests uncompressed responses with `Accept-Encoding: identity`
+and rejects compression before reading the body. It accumulates up to
+64 KiB in its response body buffer. Transport buffers and JSON parsing
+use additional memory. At the expected HTTP status, Wuecht marks
+compressed or oversized bodies, invalid JSON and invalid verdicts as
+unusable. Transport errors, including a connection closing before the
+declared `Content-Length`, are request failures. Timeouts have their own
+result. An unexpected HTTP status takes precedence over body errors, and
+Wuecht records any valid verdict it received.
 
 ## Run the offline checks
 
