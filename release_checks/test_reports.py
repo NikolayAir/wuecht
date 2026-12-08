@@ -34,8 +34,9 @@ class RunReportTests(TestCase):
     def test_exports_the_selected_run_and_its_versions_deterministically(self):
         self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
         selected = CheckRun.objects.get()
-        self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
         content = self._report(selected.pk)
+        self.assertEqual(self._report(selected.pk), content)
+        self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
         with patch(f"{COMMAND}.CASES", ()), patch("release_checks.orbirig.CASES", ()):
             self.assertEqual(self._report(selected.pk), content)
             self.assertContains(self.client.get("/"), "2 of 2 cases recorded")

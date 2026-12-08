@@ -2,14 +2,17 @@
 
 *Wuecht halen.* — *Keep watch.*
 
-Wuecht sends two synthetic observations to OrbiRig and checks the HTTP statuses
-and verdicts against explicit expectations. It keeps the results in a local
-SQLite database. Both requests verify a transition from nominal to safe mode.
+Wuecht sends two synthetic observations of a `NOMINAL` to `SAFE` transition
+to OrbiRig. For each case, Wuecht compares the observed HTTP status and
+OrbiRig verdict with explicit expectations and saves the result in a local
+SQLite database.
 
 | Case | Reported telemetry | Expected HTTP status | Expected OrbiRig verdict |
 | --- | --- | --- | --- |
 | `telemetry-agrees` | `SAFE` | 200 | `PASS` |
 | `telemetry-contradicts` | `NOMINAL` | 200 | `FAIL` |
+
+For `telemetry-contradicts`, HTTP 200 with a `FAIL` verdict is a Wuecht match.
 
 ![Wuecht report showing two cases recorded, with PASS and FAIL matching their expected verdicts](docs/images/results-page.png)
 
@@ -36,12 +39,18 @@ uv run --locked python manage.py check_release
 uv run --locked python manage.py runserver 127.0.0.1:8000
 ```
 
-The read-only page at <http://127.0.0.1:8000/> shows the latest run, up to 20
-earlier attempts and up to 20 earlier runs without saved cases. It shows the
-number of cases recorded per run and marks incomplete runs. The command saves
-each attempt and exits with status 1 if either check differs from its
-expectation or cannot be evaluated. A timeout leaves the observed OrbiRig
-verdict unknown. The results are kept in the ignored `db.sqlite3` file.
+The read-only report at <http://127.0.0.1:8000/> shows the latest run, up to
+20 attempts from earlier runs and up to 20 earlier runs without saved cases.
+The report shows how many cases Wuecht recorded and marks incomplete runs.
+
+`check_release` exits with status `0` after saving two matched cases. A
+mismatch, a check that cannot be evaluated or a command error such as
+invalid configuration or a SQLite write error gives exit status `1`.
+
+Wuecht saves each attempt separately, so earlier attempts remain available
+if a later insert fails. A timed-out attempt keeps any HTTP status received
+before the timeout and leaves the OrbiRig verdict unknown. The local
+database defaults to the ignored `db.sqlite3` file.
 
 ## Export a saved run
 
@@ -70,10 +79,11 @@ integration. Exporting the same saved state produces the same JSON.
 
 From the repository root, use Docker Compose to build the Python 3.12 image
 from `uv.lock`, apply the Django migrations and start the local report.
+The `--wait` option waits for a healthy container. The health check requires
+HTTP 200 from the report, which starts after the migrations.
 
 ```sh
-docker compose up --build -d
-docker compose logs web
+docker compose up --build --wait
 docker compose exec web python manage.py check_release
 ```
 
@@ -94,14 +104,14 @@ sends the two expected OrbiRig responses over loopback inside the container.
 ```sh
 export WUECHT_PORT=18000
 wuecht_project="wuecht-verify-$(date +%s)-$$"
-docker compose -p "$wuecht_project" up --build -d
-curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" up --build --wait
+curl -fsS http://127.0.0.1:18000/
 docker compose -p "$wuecht_project" exec -T web python manage.py showmigrations
 docker compose -p "$wuecht_project" cp scripts/check_release_with_fixture.py web:/tmp/wuecht-check-release.py
 docker compose -p "$wuecht_project" exec -T web python /tmp/wuecht-check-release.py
 curl -fsS http://127.0.0.1:18000/
-docker compose -p "$wuecht_project" up -d --force-recreate
-curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:18000/
+docker compose -p "$wuecht_project" up --wait --force-recreate
+curl -fsS http://127.0.0.1:18000/
 docker compose -p "$wuecht_project" down --volumes
 ```
 
@@ -114,13 +124,37 @@ verification volume.
 
 The command sends `POST /api/verify/observation` to the public OrbiRig demo by
 default. Set `WUECHT_ORBIRIG_BASE_URL` to use another HTTP or HTTPS origin, for
-example `https://orbirig.example.org`. Give the origin with an optional port
-and trailing slash. HTTPS uses standard certificate verification.
+example `https://orbirig.example.org`. A trailing slash and an explicit port
+from 1 to 65535 are optional. HTTPS uses standard certificate verification.
 [Public demo](https://orbirig-evidence-inspector.onrender.com/)
 
-`WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the connection and I/O timeouts in seconds.
-It defaults to 60. A cold start can lengthen the first request to the public demo.
-For Docker, export these settings before running `docker compose up`.
+For a custom CA, set `SSL_CERT_FILE` to a readable PEM CA bundle or
+`SSL_CERT_DIR` to an existing OpenSSL hashed CA directory. A non-empty
+`SSL_CERT_FILE` takes precedence. [HTTPX environment variables](https://www.python-httpx.org/environment_variables/)
+
+`WUECHT_ORBIRIG_TIMEOUT_SECONDS` sets the HTTPX operation timeouts and a
+cancellation deadline for each exchange, from connection and TLS setup
+through reading the response body.
+It defaults to 60 seconds. The command can exit later than the deadline
+while pending DNS work and connection cleanup finish. Wuecht parses the
+body and saves the attempt after the exchange. A cold start can lengthen
+the first request to the public demo.
+
+Compose forwards `WUECHT_ORBIRIG_BASE_URL` and
+`WUECHT_ORBIRIG_TIMEOUT_SECONDS` when you export them before startup. To use
+a custom CA in Docker, mount the PEM bundle or hashed directory into the
+container. In the container environment, set `SSL_CERT_FILE` or
+`SSL_CERT_DIR` to the mounted path.
+
+Wuecht requests uncompressed responses with `Accept-Encoding: identity`
+and rejects compression before reading the body. It accumulates up to
+64 KiB in its response body buffer. Transport buffers and JSON parsing
+use additional memory. At the expected HTTP status, Wuecht marks
+compressed or oversized bodies, invalid JSON and invalid verdicts as
+unusable. Transport errors, including a connection closing before the
+declared `Content-Length`, are request failures. Timeouts have their own
+result. An unexpected HTTP status takes precedence over body errors, and
+Wuecht records any valid verdict it received.
 
 ## Run the offline checks
 
