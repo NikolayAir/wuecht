@@ -29,8 +29,7 @@ def _attempt_payload(attempt: CheckAttempt) -> dict[str, object]:
     }
 
 
-def serialise_run(run: CheckRun) -> str:
-    attempts = list(CheckAttempt.objects.filter(run=run).order_by("pk"))
+def serialise_run(run: CheckRun, attempts: list[CheckAttempt]) -> str:
     suite = run.saved_suite
     completion = "unknown"
     if suite is not None:

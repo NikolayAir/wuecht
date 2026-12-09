@@ -75,6 +75,11 @@ The report schema and check suite have separate versions.
 The target's verified revision is unknown for the current OrbiRig
 integration. Exporting the same saved state produces the same JSON.
 
+`export_run` reads an existing database. Use the redirected file only
+when the command exits with status `0`. The shell can create or truncate
+the destination before the command runs, and a failed export can leave
+an empty or partial file.
+
 ## Run in Docker
 
 From the repository root, use Docker Compose to build the Python 3.12 image
@@ -95,6 +100,17 @@ The web process and `docker compose exec web` use `/data/db.sqlite3` in the
 named `results` volume. The host command uses `db.sqlite3` in the repository
 root by default. `WUECHT_DB_PATH` sets the database path for a Django process.
 `docker compose down` stops the stack and keeps the results volume.
+
+To record revision metadata, set `WUECHT_REVISION` to the full Git SHA of
+the Wuecht code in the running container. Set `WUECHT_TARGET_RELEASE_LABEL`
+to the declared OrbiRig release label. Pass both values to the check
+process explicitly.
+
+```sh
+docker compose exec -e WUECHT_REVISION="$WUECHT_REVISION" \
+  -e WUECHT_TARGET_RELEASE_LABEL="$WUECHT_TARGET_RELEASE_LABEL" \
+  web python manage.py check_release
+```
 
 ### Verify Docker with a local fixture
 

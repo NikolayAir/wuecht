@@ -1,9 +1,35 @@
+from contextlib import contextmanager
+from io import BufferedWriter, TextIOWrapper
+from pathlib import Path
 from uuid import UUID
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import DEFAULT_DB_ALIAS, DatabaseError, connections, transaction
 
 from release_checks.models import CheckRun
 from release_checks.reports import serialise_run
+
+
+@contextmanager
+def _existing_database(connection, database):
+    if connection.connection is not None:
+        # In-process callers can already have a connection and transaction.
+        yield
+        return
+
+    original = connection.settings_dict
+    # Change only this wrapper's settings. SQLite must open an existing file.
+    connection.settings_dict = {
+        **original,
+        "NAME": f"{Path(database).absolute().as_uri()}?mode=ro",
+    }
+    try:
+        yield
+    finally:
+        try:
+            connection.close()
+        finally:
+            connection.settings_dict = original
 
 
 class Command(BaseCommand):
@@ -14,8 +40,41 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         run_id = options["run_id"]
+        connection = connections[DEFAULT_DB_ALIAS]
+        database = connection.settings_dict["NAME"]
+        location = f"SQLite database {database}"
+        operation = f"open {location}"
         try:
-            run = CheckRun.objects.get(pk=run_id)
+            with _existing_database(connection, database), transaction.atomic():
+                operation = f"read run {run_id} from {location}"
+                run = CheckRun.objects.get(pk=run_id)
+                operation = f"read attempts for run {run_id} from {location}"
+                attempts = list(run.attempts.order_by("pk"))
         except CheckRun.DoesNotExist as exc:
             raise CommandError(f"No saved release check run has ID {run_id}.") from exc
-        self.stdout.write(serialise_run(run))
+        except DatabaseError as exc:
+            raise CommandError(
+                f"Could not {operation}. SQLite reported {exc}."
+            ) from exc
+        self._write_report(serialise_run(run, attempts))
+
+    def _write_report(self, report):
+        # Django 5.2's OutputWrapper discards the underlying write count.
+        stream = self.stdout._out
+        data = report + "\n"
+        try:
+            if isinstance(stream, TextIOWrapper):
+                stream.flush()
+                data = data.encode(stream.encoding, stream.errors)
+                stream = stream.buffer
+                # TextIOWrapper can hide raw short writes. Writing without
+                # buffering also avoids a failed flush at interpreter shutdown.
+                if isinstance(stream, BufferedWriter):
+                    stream = stream.raw
+            if stream.write(data) != len(data):
+                raise OSError("the output stream accepted only part of the JSON report")
+            stream.flush()
+        except (OSError, ValueError) as exc:
+            raise CommandError(
+                f"Could not write JSON report to stdout: {exc}."
+            ) from exc
