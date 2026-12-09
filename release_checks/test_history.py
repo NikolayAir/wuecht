@@ -42,7 +42,7 @@ def _read_during_insert():
 
     def interleave(execute, sql, params, many, context):
         nonlocal read_attempts, inserted
-        if "OVER (PARTITION BY" in sql:
+        if 'FROM "release_checks_checkattempt"' in sql and "INNER JOIN" in sql:
             read_attempts = True
         if "NOT EXISTS" in sql:
             assert read_attempts and not inserted

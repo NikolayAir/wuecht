@@ -64,10 +64,10 @@ uv run --locked python manage.py export_run 00000000-0000-0000-0000-000000000001
 
 The JSON report records the target URL, start time, check suite and
 planned cases, and the expected and observed values for each attempt.
-It preserves elapsed time and failure reasons. Completion describes
-whether all planned cases were recorded. A complete run can contain
-mismatches or timeouts. Runs saved before suite snapshots keep their
-recorded expectations and report unknown completion.
+It preserves elapsed time and failure reasons. A run is complete when the
+recorded attempts match the saved plan's case IDs and expectations. A
+complete run can contain mismatches or timeouts. Runs saved before suite
+snapshots keep their recorded expectations and report unknown completion.
 
 The report schema and check suite have separate versions.
 `WUECHT_REVISION` can record the full commit SHA of Wuecht at run time.

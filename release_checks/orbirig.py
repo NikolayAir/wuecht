@@ -45,6 +45,8 @@ CHECK_SUITE_VERSION = 1
 
 
 def snapshot_suite(cases: tuple[Case, ...]) -> CheckSuiteSnapshot:
+    if len({case.identifier for case in cases}) != len(cases):
+        raise ValueError("Check suite case IDs must be unique.")
     return {
         "id": CHECK_SUITE_ID,
         "version": CHECK_SUITE_VERSION,

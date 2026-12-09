@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from io import StringIO
 from unittest.mock import patch
 from uuid import uuid4
@@ -9,7 +10,7 @@ from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from .models import CheckAttempt, CheckResult, CheckRun, Verdict
-from .orbirig import Observation
+from .orbirig import CASES, Observation
 
 COMMAND = "release_checks.management.commands.check_release"
 TARGET = "http://orbirig.example.test"
@@ -96,6 +97,7 @@ class RunReportTests(TestCase):
             )
         report = json.loads(self._report(CheckRun.objects.get().pk))
         self.assertEqual(report["completion"]["status"], "complete")
+        self.assertNotContains(self.client.get("/"), "Incomplete run")
         timed_out, mismatch = report["attempts"]
         self.assertEqual(timed_out["result"], "timeout")
         self.assertEqual(timed_out["observed"], {"http_status": 200, "verdict": None})
@@ -152,7 +154,65 @@ class RunReportTests(TestCase):
         )
         page = self.client.get("/")
         self.assertContains(page, "Expected cases unknown")
+        self.assertContains(page, "1 case recorded")
         self.assertNotContains(page, "1 of 2 cases recorded")
+
+    def test_duplicate_suite_ids_are_rejected_before_creating_a_run(self):
+        cases = (CASES[0], replace(CASES[1], identifier=CASES[0].identifier))
+        with (
+            patch(f"{COMMAND}.CASES", cases),
+            patch(f"{COMMAND}.check_case") as check_case,
+            self.assertRaisesMessage(
+                CommandError, "Check suite case IDs must be unique"
+            ),
+        ):
+            call_command("check_release", stdout=StringIO())
+        check_case.assert_not_called()
+        self.assertFalse(CheckRun.objects.exists())
+
+    def test_duplicate_saved_ids_cannot_make_one_attempt_complete(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self._run_checks(OBSERVED_PASS, KeyboardInterrupt())
+        run = CheckRun.objects.get()
+        cases = run.check_suite["cases"]
+        cases[1] = cases[0]
+        run.save(update_fields=["check_suite"])
+
+        report = json.loads(self._report(run.pk))
+        self.assertEqual(
+            report["completion"],
+            {"status": "incomplete", "expected_cases": 2, "recorded_cases": 1},
+        )
+        page = self.client.get("/")
+        self.assertContains(page, "Incomplete run")
+        self.assertContains(page, "1 of 2 cases recorded")
+
+    def test_history_does_not_show_contradictory_evidence_as_complete(self):
+        self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
+        earlier = CheckRun.objects.get()
+        self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
+        second_case = earlier.check_suite["cases"][1]
+        for field, value in (
+            ("id", "unrecorded-case"),
+            ("expected", {"http_status": 202, "verdict": "FAIL"}),
+        ):
+            with self.subTest(field=field):
+                previous = second_case[field]
+                second_case[field] = value
+                earlier.save(update_fields=["check_suite"])
+
+                report = json.loads(self._report(earlier.pk))
+                self.assertEqual(
+                    report["completion"],
+                    {"status": "incomplete", "expected_cases": 2, "recorded_cases": 2},
+                )
+                self.assertEqual(
+                    report["attempts"][1]["case_id"], "telemetry-contradicts"
+                )
+                page = self.client.get("/")
+                self.assertContains(page, "Incomplete run", count=2)
+                self.assertContains(page, "2 of 2 cases recorded", count=3)
+                second_case[field] = previous
 
     def test_missing_run_has_no_json_output(self):
         stdout = StringIO()

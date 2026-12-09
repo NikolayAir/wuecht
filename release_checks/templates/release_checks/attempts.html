@@ -24,7 +24,7 @@
                         <td>
                             <code>{{ attempt.run_id }}</code>
                             <code class="detail">{{ attempt.run.target }}</code>
-                            {% include "release_checks/run_progress.html" with cases_recorded=attempt.cases_recorded expected_cases=attempt.run.expected_case_count only %}
+                            {% include "release_checks/run_progress.html" with progress=attempt.progress only %}
                         </td>
                     {% endif %}
                     <td>

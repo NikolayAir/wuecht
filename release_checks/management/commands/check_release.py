@@ -121,9 +121,13 @@ class Command(BaseCommand):
                 "WUECHT_TARGET_RELEASE_LABEL must be at most 200 characters."
             )
         cases = tuple(CASES)
+        try:
+            suite = snapshot_suite(cases)
+        except ValueError as exc:
+            raise CommandError(str(exc)) from exc
         run_fields = {
             "target": target,
-            "check_suite": snapshot_suite(cases),
+            "check_suite": suite,
             "wuecht_revision": revision,
             "supplied_release_label": release_label,
         }
