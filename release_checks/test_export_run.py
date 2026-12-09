@@ -156,13 +156,22 @@ class ExportProcessTests(SimpleTestCase):
     def _export(self, run_id, **options):
         return self._invoke("manage.py", "export_run", str(run_id), **options)
 
-    def _assert_database_error(self, database, run_id, operation):
+    def _assert_database_error(self, database, run_id, *operations):
         result = self._export(run_id, WUECHT_DB_PATH=str(database))
         self.assertEqual(result.returncode, 1, result.stderr)
         self.assertEqual(result.stdout, b"")
-        self.assertIn(f"CommandError: Could not {operation}".encode(), result.stderr)
+        self.assertTrue(
+            any(
+                result.stderr.startswith(
+                    f"CommandError: Could not {operation}".encode()
+                )
+                for operation in operations
+            ),
+            result.stderr,
+        )
         self.assertIn(str(database).encode(), result.stderr)
         self.assertNotIn(b"Traceback", result.stderr)
+        return result.stderr
 
     def test_missing_database_and_unavailable_parent_are_not_created(self):
         for path in (self.database, self.directory / "absent" / "results.sqlite3"):
@@ -174,13 +183,16 @@ class ExportProcessTests(SimpleTestCase):
         corrupt = self.directory / "corrupt.sqlite3"
         corrupt.write_bytes(b"not a SQLite database")
         self._migrate("release_checks", "0001")
-        for path, operation in (
-            (corrupt, "open SQLite database"),
-            (self.database, "read run"),
+        # SQLite can detect a corrupt header while connecting or on the first query.
+        for path, operations, reason in (
+            (corrupt, ("open SQLite database", "read run"), b"file is not a database"),
+            (self.database, ("read run",), b"no such column"),
         ):
             with self.subTest(path=path):
                 previous = path.read_bytes()
-                self._assert_database_error(path, uuid4(), operation)
+                self.assertIn(
+                    reason, self._assert_database_error(path, uuid4(), *operations)
+                )
                 self.assertEqual(path.read_bytes(), previous)
 
     def test_attempt_read_failure_after_run_lookup_leaves_stdout_empty(self):
