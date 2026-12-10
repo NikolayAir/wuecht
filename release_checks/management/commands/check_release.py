@@ -6,6 +6,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from time import monotonic_ns
 from urllib.parse import urlsplit
+from uuid import UUID, uuid4
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
@@ -107,6 +108,9 @@ class Command(BaseCommand):
     help = "Check the configured OrbiRig target and save both synthetic results."
     requires_migrations_checks = True
 
+    def add_arguments(self, parser):
+        parser.add_argument("--run-id", type=UUID, help="UUID for the new run.")
+
     def check_migrations(self):
         with _database_operation("check migrations"):
             super().check_migrations()
@@ -126,6 +130,7 @@ class Command(BaseCommand):
         except ValueError as exc:
             raise CommandError(str(exc)) from exc
         run_fields = {
+            "id": options["run_id"] or uuid4(),
             "target": target,
             "check_suite": suite,
             "wuecht_revision": revision,

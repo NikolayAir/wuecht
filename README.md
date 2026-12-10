@@ -177,6 +177,30 @@ declared `Content-Length`, are request failures. Timeouts have their own
 result. An unexpected HTTP status takes precedence over body errors, and
 Wuecht records any valid verdict it received.
 
+## Check deployed OrbiRig on demand
+
+After an OrbiRig deployment, open **Check deployed OrbiRig** in GitHub
+Actions and select **Run workflow**. The optional release label is
+recorded as operator-supplied metadata. The job checks the fixed public
+demo and publishes the selected Wuecht commit SHA in its report.
+
+The job uses a fresh SQLite database and exports the UUID it allocated
+for this run. A mismatch or HTTP timeout fails the job and retains the
+JSON artefact. Failure before a run is saved is reported as an
+infrastructure error. If the check process exceeds its time limit after
+saving a run, the job retains the incomplete report where possible.
+
+Open the workflow run's **Summary** and look under **Artifacts** for `wuecht-release-check-<run_id>-<run_attempt>`. The attempt number identifies the report from a particular rerun.
+
+The driver checks the exported JSON and its saved evidence before registering the artefact. An interrupted check can leave a report with a saved plan and partial progress while the driver is still running. A cancelled runner may stop before that report can be uploaded.
+
+The workflow driver can be verified without calling the public demo.
+The regression tests run it against a local HTTP fixture.
+
+```sh
+uv run --locked --offline python manage.py test release_checks.test_release_workflow
+```
+
 ## Run the offline checks
 
 GitHub Actions runs these checks on pull requests and pushes to `main`.
