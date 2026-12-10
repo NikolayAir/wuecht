@@ -7,6 +7,7 @@ from uuid import UUID
 import httpx
 
 from .models import CheckResult, CheckSuiteSnapshot, Verdict
+from .strict_json import load_json
 
 VERIFY_PATH = "/api/verify/observation"
 MAX_RESPONSE_BYTES = 64 * 1024
@@ -85,26 +86,9 @@ class Observation:
     reason: str = ""
 
 
-def _reject_json_constant(_: str) -> None:
-    raise ValueError("Invalid JSON numeric constant")
-
-
-def _unique_json_object(pairs: list[tuple[str, object]]) -> dict[str, object]:
-    result = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError("Duplicate JSON object key")
-        result[key] = value
-    return result
-
-
 def _read_verdict(body: bytes | bytearray) -> tuple[Verdict | None, str]:
     try:
-        document = json.loads(
-            body,
-            parse_constant=_reject_json_constant,
-            object_pairs_hook=_unique_json_object,
-        )
+        document = load_json(body)
     except (ValueError, RecursionError):
         return None, "Invalid JSON response body."
 

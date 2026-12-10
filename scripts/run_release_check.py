@@ -1,17 +1,25 @@
 """Run the release check in a disposable database and retain its report."""
 
 import argparse
-import json
 import os
+import signal
 import subprocess
 import sys
 from pathlib import Path
 from tempfile import NamedTemporaryFile, TemporaryDirectory
+from time import monotonic
 from uuid import uuid4
 
 PROJECT = Path(__file__).resolve().parents[1]
+# Direct script invocation starts Python with scripts/ on its import path.
+if __package__ in (None, ""):
+    sys.path.insert(0, str(PROJECT))
+
+from release_checks.report_contract import validate_check_report  # noqa: E402
+
 DATABASE_STEP_SECONDS = 30
 CHECK_PROCESS_SECONDS = 150
+TERMINATION_GRACE_SECONDS = 2
 
 
 class ReleaseCheckError(Exception):
@@ -19,14 +27,56 @@ class ReleaseCheckError(Exception):
 
 
 def _manage(environment, *arguments, timeout, capture_output=False):
-    return subprocess.run(
-        [sys.executable, "manage.py", *arguments],
-        cwd=PROJECT,
-        env=environment,
-        timeout=timeout,
-        capture_output=capture_output,
-        check=False,
-    )
+    command = [sys.executable, "manage.py", *arguments]
+    pipe = subprocess.PIPE if capture_output else None
+    terminated = False
+
+    def request_termination(_signum, _frame):
+        nonlocal terminated
+        terminated = True
+
+    previous = signal.signal(signal.SIGTERM, request_termination)
+    try:
+        with subprocess.Popen(
+            command, cwd=PROJECT, env=environment, stdout=pipe, stderr=pipe
+        ) as child:
+            try:
+                deadline = monotonic() + timeout
+                while not terminated:
+                    remaining = deadline - monotonic()
+                    if remaining <= 0:
+                        child.kill()
+                        stdout, stderr = child.communicate()
+                        raise subprocess.TimeoutExpired(
+                            command, timeout, stdout, stderr
+                        )
+                    try:
+                        stdout, stderr = child.communicate(timeout=min(remaining, 0.1))
+                    except subprocess.TimeoutExpired:
+                        continue
+                    if not terminated:
+                        return subprocess.CompletedProcess(
+                            command, child.returncode, stdout, stderr
+                        )
+                    break
+
+                child.terminate()
+                try:
+                    stdout, stderr = child.communicate(
+                        timeout=TERMINATION_GRACE_SECONDS
+                    )
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    stdout, stderr = child.communicate()
+                return subprocess.CompletedProcess(
+                    command, -signal.SIGTERM, stdout, stderr
+                )
+            finally:
+                if child.poll() is None:
+                    child.kill()
+                    child.wait()
+    finally:
+        signal.signal(signal.SIGTERM, previous)
 
 
 def _save_report(path: Path, content: bytes) -> None:
@@ -67,11 +117,39 @@ def run_release_check(report_path: Path) -> int:
                 "--run-id",
                 run_id,
                 timeout=CHECK_PROCESS_SECONDS,
+                capture_output=True,
             )
             status = check.returncode
-        except subprocess.TimeoutExpired:
+            stdout, stderr = check.stdout, check.stderr
+            if status == -signal.SIGTERM:
+                print("The release check process was terminated.", file=sys.stderr)
+        except subprocess.TimeoutExpired as exc:
             print("The release check process exceeded its time limit.", file=sys.stderr)
             status = 2
+            stdout, stderr = exc.stdout, exc.stderr
+        check_output = (stdout or b"").decode(
+            sys.stdout.encoding or "utf-8", errors="replace"
+        )
+        sys.stdout.write(check_output)
+        sys.stderr.write(
+            (stderr or b"").decode(sys.stderr.encoding or "utf-8", errors="replace")
+        )
+
+        # The check command prints this line after committing the run and before HTTP.
+        prefix = f"Run {run_id} against "
+        target = next(
+            (
+                line[len(prefix) :]
+                for line in check_output.splitlines()
+                if line.startswith(prefix)
+            ),
+            None,
+        )
+        if not target:
+            raise ReleaseCheckError(
+                f"Could not export the report for run {run_id}. "
+                "The check process did not confirm creation."
+            )
         export = _manage(
             environment,
             "export_run",
@@ -86,15 +164,15 @@ def run_release_check(report_path: Path) -> int:
             )
 
         try:
-            report = json.loads(export.stdout)
-            finished = report["completion"]["status"] == "complete"
-            expected_status = int(
-                any(attempt["result"] != "match" for attempt in report["attempts"])
+            finished, expected_status = validate_check_report(
+                export.stdout,
+                run_id,
+                target,
+                environment.get("WUECHT_REVISION") or None,
+                environment.get("WUECHT_TARGET_RELEASE_LABEL") or None,
             )
-            if report["run_id"] != run_id:
-                raise ReleaseCheckError("The export identified a different run.")
-        except (ValueError, KeyError, TypeError) as exc:
-            raise ReleaseCheckError(f"Invalid report for run {run_id}.") from exc
+        except (ValueError, KeyError, TypeError, RecursionError) as exc:
+            raise ReleaseCheckError(f"Invalid report for run {run_id}. {exc}") from exc
         _save_report(report_path, export.stdout)
         if not finished or status != expected_status:
             raise ReleaseCheckError(

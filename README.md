@@ -190,6 +190,10 @@ JSON artefact. Failure before a run is saved is reported as an
 infrastructure error. If the check process exceeds its time limit after
 saving a run, the job retains the incomplete report where possible.
 
+Open the workflow run's **Summary** and look under **Artifacts** for `wuecht-release-check-<run_id>-<run_attempt>`. The attempt number identifies the report from a particular rerun.
+
+The driver checks the exported JSON and its saved evidence before registering the artefact. An interrupted check can leave a report with a saved plan and partial progress while the driver is still running. A cancelled runner may stop before that report can be uploaded.
+
 The workflow driver can be verified without calling the public demo.
 The regression tests run it against a local HTTP fixture.
 
