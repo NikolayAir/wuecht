@@ -214,6 +214,44 @@ class RunReportTests(TestCase):
                 self.assertContains(page, "2 of 2 cases recorded", count=3)
                 second_case[field] = previous
 
+    def test_malformed_saved_suite_is_incomplete_in_json_and_html(self):
+        self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
+        run = CheckRun.objects.get()
+        suite = run.check_suite
+        without_id = suite.copy()
+        del without_id["id"]
+        without_version = suite.copy()
+        del without_version["version"]
+        first, second = suite["cases"]
+        float_status = second | {
+            "expected": second["expected"] | {"http_status": 200.0}
+        }
+        without_telemetry = second.copy()
+        del without_telemetry["telemetry_mode"]
+
+        for defect, plan in (
+            ("missing ID", without_id),
+            ("missing version", without_version),
+            ("boolean version", suite | {"version": True}),
+            ("floating-point status", suite | {"cases": [first, float_status]}),
+            ("missing telemetry mode", suite | {"cases": [first, without_telemetry]}),
+        ):
+            with self.subTest(defect=defect):
+                run.check_suite = plan
+                run.save(update_fields=["check_suite"])
+                page = self.client.get("/")
+                self.assertContains(page, "Incomplete run")
+                self.assertContains(page, "2 of 2 cases recorded")
+                report = json.loads(self._report(run.pk))
+                self.assertEqual(
+                    report["completion"],
+                    {"status": "incomplete", "expected_cases": 2, "recorded_cases": 2},
+                )
+                self.assertEqual(
+                    json.dumps(report["check_suite"], sort_keys=True),
+                    json.dumps(plan, sort_keys=True),
+                )
+
     def test_missing_run_has_no_json_output(self):
         stdout = StringIO()
         with self.assertRaisesMessage(CommandError, "No saved release check run"):

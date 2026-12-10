@@ -2,7 +2,7 @@ import json
 from datetime import UTC, datetime
 from typing import cast
 
-from .models import CheckAttempt, CheckRun, CheckSuiteSnapshot, ExpectedValues
+from .models import CheckAttempt, CheckRun, CheckSuiteSnapshot, ExpectedValues, Verdict
 
 REPORT_SCHEMA_VERSION = 1
 
@@ -30,6 +30,21 @@ def _attempt_payload(attempt: CheckAttempt) -> dict[str, object]:
     }
 
 
+def _is_saved_case(case: object) -> bool:
+    if not isinstance(case, dict):
+        return False
+    expected = case.get("expected")
+    return (
+        isinstance(case.get("id"), str)
+        and bool(case["id"])
+        and isinstance(case.get("telemetry_mode"), str)
+        and bool(case["telemetry_mode"])
+        and isinstance(expected, dict)
+        and type(expected.get("http_status")) is int
+        and expected.get("verdict") in (Verdict.PASS, Verdict.FAIL)
+    )
+
+
 def run_progress(
     suite: CheckSuiteSnapshot | None, attempts: list[CheckAttempt]
 ) -> dict[str, str | int | None]:
@@ -47,11 +62,17 @@ def run_progress(
         return progress
 
     progress["expected_cases"] = len(cases)
-    planned = {
-        case["id"]: case.get("expected")
-        for case in cases
-        if isinstance(case, dict) and isinstance(case.get("id"), str)
-    }
+    version = suite.get("version")
+    if (
+        not isinstance(suite.get("id"), str)
+        or not suite["id"]
+        or type(version) is not int
+        or version < 1
+        or not all(_is_saved_case(case) for case in cases)
+    ):
+        return progress
+
+    planned = {case["id"]: case["expected"] for case in cases}
     recorded = {attempt.case: _expected_values(attempt) for attempt in attempts}
     if len(planned) == len(cases) == len(attempts) and recorded == planned:
         progress["status"] = "complete"
