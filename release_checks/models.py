@@ -47,11 +47,6 @@ class CheckRun(models.Model):
     def saved_suite(self) -> CheckSuiteSnapshot | None:
         return cast(CheckSuiteSnapshot | None, self.check_suite)
 
-    @property
-    def expected_case_count(self) -> int | None:
-        suite = self.saved_suite
-        return None if suite is None else len(suite["cases"])
-
 
 class CheckAttempt(models.Model):
     objects = models.Manager()
