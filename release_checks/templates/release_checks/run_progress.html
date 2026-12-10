@@ -1,4 +1,10 @@
-{% if cases_recorded < expected_cases %}
+{% if progress.status == "unknown" %}
+    <strong>Expected cases unknown</strong>
+{% elif progress.status == "incomplete" %}
     <strong class="incomplete">Incomplete run</strong>
 {% endif %}
-<span>{{ cases_recorded }} of {{ expected_cases }} cases recorded</span>
+{% if progress.expected_cases is None %}
+    <span>{{ progress.recorded_cases }} case{{ progress.recorded_cases|pluralize }} recorded</span>
+{% else %}
+    <span>{{ progress.recorded_cases }} of {{ progress.expected_cases }} cases recorded</span>
+{% endif %}

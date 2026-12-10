@@ -14,6 +14,7 @@ from django.test import Client, SimpleTestCase
 from django.utils.timezone import now
 
 from .models import CheckRun
+from .orbirig import CASES, snapshot_suite
 
 
 def _read_during_insert():
@@ -24,8 +25,13 @@ def _read_during_insert():
 
     start = now()
     target = "https://orbirig.example.test/api/verify/observation"
-    earlier = CheckRun.objects.create(target=target, started_at=start)
-    CheckRun.objects.create(target=target, started_at=start + timedelta(seconds=1))
+    suite = snapshot_suite(CASES)
+    earlier = CheckRun.objects.create(
+        target=target, started_at=start, check_suite=suite
+    )
+    CheckRun.objects.create(
+        target=target, started_at=start + timedelta(seconds=1), check_suite=suite
+    )
     client = Client(HTTP_HOST="localhost")
     run_id = str(earlier.pk)
     before = client.get("/").content.decode()
@@ -36,7 +42,7 @@ def _read_during_insert():
 
     def interleave(execute, sql, params, many, context):
         nonlocal read_attempts, inserted
-        if "OVER (PARTITION BY" in sql:
+        if 'FROM "release_checks_checkattempt"' in sql and "INNER JOIN" in sql:
             read_attempts = True
         if "NOT EXISTS" in sql:
             assert read_attempts and not inserted

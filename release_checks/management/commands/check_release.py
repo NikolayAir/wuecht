@@ -1,5 +1,6 @@
 import math
 import os
+import re
 from asyncio import Runner
 from contextlib import contextmanager
 from pathlib import Path
@@ -13,7 +14,7 @@ from django.utils import timezone
 from httpx import URL, AsyncClient, InvalidURL
 
 from release_checks.models import CheckAttempt, CheckResult, CheckRun
-from release_checks.orbirig import CASES, VERIFY_PATH, check_case
+from release_checks.orbirig import CASES, VERIFY_PATH, check_case, snapshot_suite
 
 
 def _target_url() -> str:
@@ -82,6 +83,13 @@ def _timeout() -> float:
     return timeout
 
 
+def _revision() -> str | None:
+    value = settings.WUECHT_REVISION
+    if value is not None and not re.fullmatch(r"[a-f0-9]{40}(?:[a-f0-9]{24})?", value):
+        raise CommandError("WUECHT_REVISION must be a full lowercase Git commit SHA.")
+    return value
+
+
 @contextmanager
 def _database_operation(action: str):
     try:
@@ -106,15 +114,32 @@ class Command(BaseCommand):
     def handle(self, *args, **options):
         target = _target_url()
         timeout = _timeout()
+        revision = _revision()
+        release_label = settings.TARGET_RELEASE_LABEL
+        if release_label is not None and len(release_label) > 200:
+            raise CommandError(
+                "WUECHT_TARGET_RELEASE_LABEL must be at most 200 characters."
+            )
+        cases = tuple(CASES)
+        try:
+            suite = snapshot_suite(cases)
+        except ValueError as exc:
+            raise CommandError(str(exc)) from exc
+        run_fields = {
+            "target": target,
+            "check_suite": suite,
+            "wuecht_revision": revision,
+            "supplied_release_label": release_label,
+        }
         failures = 0
 
         with Runner() as runner:
             client = _create_client(timeout)
             try:
                 with _database_operation("create a run"):
-                    run = CheckRun.objects.create(target=target)
+                    run = CheckRun.objects.create(**run_fields)
                 self.stdout.write(f"Run {run.pk} against {target}")
-                for case in CASES:
+                for case in cases:
                     started_at = timezone.now()
                     timer = monotonic_ns()
                     observation = runner.run(
@@ -145,7 +170,7 @@ class Command(BaseCommand):
 
         if failures:
             raise CommandError(
-                f"{failures} of {len(CASES)} checks failed. Results saved for run {run.pk}."
+                f"{failures} of {len(cases)} checks failed. Results saved for run {run.pk}."
             )
         self.stdout.write(
             self.style.SUCCESS(f"Both checks matched. Results saved for run {run.pk}.")

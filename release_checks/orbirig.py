@@ -6,7 +6,7 @@ from uuid import UUID
 
 import httpx
 
-from .models import CheckResult, Verdict
+from .models import CheckResult, CheckSuiteSnapshot, Verdict
 
 VERIFY_PATH = "/api/verify/observation"
 MAX_RESPONSE_BYTES = 64 * 1024
@@ -37,6 +37,31 @@ class Case:
             "scenario_id": "nominal_to_safe_mode",
             "observation_evidence": json.dumps(evidence),
         }
+
+
+# Update the version when a synthetic observation or expectation changes.
+CHECK_SUITE_ID = "orbirig-observation"
+CHECK_SUITE_VERSION = 1
+
+
+def snapshot_suite(cases: tuple[Case, ...]) -> CheckSuiteSnapshot:
+    if len({case.identifier for case in cases}) != len(cases):
+        raise ValueError("Check suite case IDs must be unique.")
+    return {
+        "id": CHECK_SUITE_ID,
+        "version": CHECK_SUITE_VERSION,
+        "cases": [
+            {
+                "id": case.identifier,
+                "telemetry_mode": case.telemetry_mode,
+                "expected": {
+                    "http_status": case.expected_status,
+                    "verdict": str(case.expected_verdict),
+                },
+            }
+            for case in cases
+        ],
+    }
 
 
 CASES = (

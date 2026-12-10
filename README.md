@@ -52,6 +52,39 @@ if a later insert fails. A timed-out attempt keeps any HTTP status received
 before the timeout and leaves the OrbiRig verdict unknown. The local
 database defaults to the ignored `db.sqlite3` file.
 
+## Export a saved run
+
+Apply migrations before recording new runs. Replace the example UUID
+with the ID from the command output or the report page.
+
+```sh
+uv run --locked python manage.py migrate
+uv run --locked python manage.py export_run 00000000-0000-0000-0000-000000000001 > release-check.json
+```
+
+The JSON report records the target URL, start time, check suite and
+planned cases, and the expected and observed values for each attempt.
+It preserves elapsed time and failure reasons. A run is complete when the
+recorded attempts match the saved plan's case IDs and expectations. A
+complete run can contain mismatches or timeouts. Runs saved before suite
+snapshots keep their recorded expectations and report unknown completion.
+
+The report schema and check suite have separate versions.
+`WUECHT_REVISION` can record the full commit SHA of Wuecht at run time.
+`WUECHT_TARGET_RELEASE_LABEL` records a label supplied by the operator.
+The target's verified revision is unknown for the current OrbiRig
+integration. Exporting the same saved state produces the same JSON.
+
+`export_run` reads an existing database. Use the redirected file only
+when the command exits with status `0`. The shell can create or truncate
+the destination before the command runs, and a failed export can leave
+an empty or partial file.
+
+`WUECHT_DB_PATH` accepts a filesystem path or a local SQLite `file:` URI.
+For standalone export, a file URI can omit `mode` or specify `ro`, `rw`
+or `rwc` once. Export opens an existing file read-only in each case.
+Other URI options and in-memory database names are rejected.
+
 ## Run in Docker
 
 From the repository root, use Docker Compose to build the Python 3.12 image
@@ -72,6 +105,17 @@ The web process and `docker compose exec web` use `/data/db.sqlite3` in the
 named `results` volume. The host command uses `db.sqlite3` in the repository
 root by default. `WUECHT_DB_PATH` sets the database path for a Django process.
 `docker compose down` stops the stack and keeps the results volume.
+
+To record revision metadata, set `WUECHT_REVISION` to the full Git SHA of
+the Wuecht code in the running container. Set `WUECHT_TARGET_RELEASE_LABEL`
+to the declared OrbiRig release label. Pass both values to the check
+process explicitly.
+
+```sh
+docker compose exec -e WUECHT_REVISION="$WUECHT_REVISION" \
+  -e WUECHT_TARGET_RELEASE_LABEL="$WUECHT_TARGET_RELEASE_LABEL" \
+  web python manage.py check_release
+```
 
 ### Verify Docker with a local fixture
 

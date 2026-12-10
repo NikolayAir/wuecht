@@ -38,3 +38,5 @@ ORBIRIG_BASE_URL = os.environ.get(
     "WUECHT_ORBIRIG_BASE_URL", "https://orbirig-evidence-inspector.onrender.com"
 )
 ORBIRIG_TIMEOUT_SECONDS = os.environ.get("WUECHT_ORBIRIG_TIMEOUT_SECONDS", "60")
+WUECHT_REVISION = os.environ.get("WUECHT_REVISION") or None
+TARGET_RELEASE_LABEL = os.environ.get("WUECHT_TARGET_RELEASE_LABEL") or None
