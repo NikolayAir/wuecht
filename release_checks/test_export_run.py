@@ -10,11 +10,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest import skipUnless
 from unittest.mock import Mock
+from urllib.parse import quote
 from uuid import uuid4
 
 from django.conf import settings
 from django.core.management import call_command
-from django.core.management.base import CommandError
+from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
 from django.test import SimpleTestCase, TestCase
 
@@ -119,10 +120,35 @@ def _export_during_write(change):
     print(output.getvalue(), end="")
 
 
+def _export_with_read_only_uri(run_id):
+    settings_dict = connection.settings_dict
+    verified = False
+
+    def observe(execute, sql, params, many, context):
+        nonlocal verified
+        if not verified and sql.startswith("SELECT"):
+            try:
+                connection.connection.execute(
+                    "UPDATE release_checks_checkrun SET target=target WHERE 0"
+                )
+            except sqlite3.OperationalError as exc:
+                assert "readonly database" in str(exc), exc
+                verified = True
+            else:
+                raise AssertionError("Export opened a write-capable SQLite URI")
+        return execute(sql, params, many, context)
+
+    with connection.execute_wrapper(observe):
+        call_command("export_run", run_id, stdout=StringIO())
+    assert verified, "The export must read using the file URI"
+    assert connection.connection is None
+    assert connection.settings_dict is settings_dict
+
+
 class ExportProcessTests(SimpleTestCase):
     def setUp(self):
         self.directory = Path(self.enterContext(TemporaryDirectory()))
-        self.database = self.directory / "results #1.sqlite3"
+        self.database = self.directory / "résults #1 ? 45% + review.sqlite3"
         self.environment = os.environ | {
             "DJANGO_SETTINGS_MODULE": "wuecht.settings",
             "WUECHT_DB_PATH": str(self.database),
@@ -178,6 +204,69 @@ class ExportProcessTests(SimpleTestCase):
             with self.subTest(path=path):
                 self._assert_database_error(path, uuid4(), "open SQLite database")
                 self.assertFalse(path.exists())
+
+    def test_file_uris_and_paths_export_the_same_bytes(self):
+        run_id = self._seed()
+        before = self.database.read_bytes()
+        original = self._export(run_id)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        relative = os.path.relpath(self.database, settings.BASE_DIR)
+        uri = self.database.as_uri()
+        for configured in (
+            relative,
+            uri,
+            f"{uri}?mode=ro",
+            f"{uri}?mode=rw",
+            f"{uri}?mode=rwc",
+            f"file://localhost{uri.removeprefix('file://')}?mode=ro",
+            f"file:{quote(relative)}?mode=ro",
+        ):
+            with self.subTest(configured=configured):
+                result = self._export(run_id, WUECHT_DB_PATH=configured)
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, original.stdout)
+                self.assertEqual(result.stderr, b"")
+        self.assertEqual(self.database.read_bytes(), before)
+
+    def test_file_uri_with_write_mode_opens_read_only_and_closes(self):
+        run_id = self._seed()
+        # Django identifies memory databases by a substring of the connection name.
+        database = self.database.with_name("mode=memory.sqlite3")
+        self.database.rename(database)
+        uri = database.as_uri().replace("%3D", "=") + "?mode=rw"
+        result = self._invoke(
+            "-c",
+            DJANGO_SETUP
+            + "from release_checks.test_export_run import _export_with_read_only_uri; "
+            + "import sys; _export_with_read_only_uri(sys.argv[1])",
+            run_id,
+            WUECHT_DB_PATH=uri,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_missing_file_uri_with_create_mode_creates_no_database(self):
+        uri = f"{self.database.as_uri()}?mode=rwc"
+        self._assert_database_error(uri, uuid4(), "open SQLite database")
+        self.assertFalse(self.database.exists())
+
+    def test_incompatible_file_uris_are_rejected(self):
+        uri = self.database.as_uri()
+        for query in (
+            "mode=ro&m%6Fde=rw",
+            "mode=memory",
+            "immutable=1",
+            "nolock=1",
+            "vfs=unix",
+        ):
+            with self.subTest(query=query):
+                error = self._assert_database_error(
+                    f"{uri}?{query}", uuid4(), "open SQLite database"
+                )
+                self.assertIn(b"only an optional mode", error)
+        for name in (":memory:", "file::memory:", "file:?mode=ro"):
+            with self.subTest(name=name):
+                self._assert_database_error(name, uuid4(), "open SQLite database")
+        self.assertFalse(self.database.exists())
 
     def test_corrupt_and_unmigrated_databases_leave_stdout_empty(self):
         corrupt = self.directory / "corrupt.sqlite3"
@@ -288,6 +377,14 @@ class ExportStreamTests(TestCase):
         self.assertTrue(document.endswith("\n"))
         self.assertEqual(json.loads(document)["run_id"], str(run.pk))
 
+    def test_nested_django_wrapper_delivers_the_report(self):
+        run = _save_run()
+        output = StringIO()
+        parent = BaseCommand(stdout=output)
+        call_command("export_run", str(run.pk), stdout=parent.stdout)
+        self.assertFalse(output.closed)
+        self.assertEqual(json.loads(output.getvalue())["run_id"], str(run.pk))
+
     def test_django_stdout_preserves_text_stream_encoding(self):
         run = _save_run()
         original = StringIO()
@@ -296,6 +393,19 @@ class ExportStreamTests(TestCase):
         with TextIOWrapper(buffer, encoding="utf-16-le") as stream:
             call_command("export_run", str(run.pk), stdout=stream)
             self.assertEqual(buffer.getvalue(), original.getvalue().encode("utf-16-le"))
+
+    def test_caller_text_stream_keeps_encoding_state_and_newline_translation(self):
+        run = _save_run()
+        original = StringIO()
+        call_command("export_run", str(run.pk), stdout=original)
+        buffer = BytesIO()
+        with TextIOWrapper(buffer, encoding="utf-8-sig", newline="\r\n") as stream:
+            stream.write(" \n")
+            call_command("export_run", str(run.pk), stdout=stream)
+            self.assertFalse(stream.closed)
+            expected = (" \n" + original.getvalue()).replace("\n", "\r\n")
+            self.assertEqual(buffer.getvalue(), expected.encode("utf-8-sig"))
+            self.assertEqual(json.loads(buffer.getvalue())["run_id"], str(run.pk))
 
     def test_write_and_flush_failures_raise_command_error(self):
         run = _save_run()

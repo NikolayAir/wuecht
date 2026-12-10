@@ -80,6 +80,11 @@ when the command exits with status `0`. The shell can create or truncate
 the destination before the command runs, and a failed export can leave
 an empty or partial file.
 
+`WUECHT_DB_PATH` accepts a filesystem path or a local SQLite `file:` URI.
+For standalone export, a file URI can omit `mode` or specify `ro`, `rw`
+or `rwc` once. Export opens an existing file read-only in each case.
+Other URI options and in-memory database names are rejected.
+
 ## Run in Docker
 
 From the repository root, use Docker Compose to build the Python 3.12 image
