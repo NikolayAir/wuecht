@@ -258,7 +258,7 @@ class SavedRunTests(TestCase):
                 self.assertEqual(one.children[-1].children[-1], "194 ms")
 
     def test_only_different_observations_are_emphasised(self):
-        record(self.saved_run, observed_status=503, result="mismatch")
+        first = record(self.saved_run, observed_status=503, result="mismatch")
         record(
             self.saved_run,
             "two",
@@ -271,6 +271,14 @@ class SavedRunTests(TestCase):
         self.assertInHTML('<span class="difference">HTTP 503</span>', body)
         self.assertEqual(body.count('class="difference"'), 1)
         self.assertIn('data-result="match">Matched', body)
+        first.observed_verdict = "FAIL"
+        first.save()
+        body = table_body(self.client.get(self.path), "cases")
+        row = parse_html("<tbody>" + body + "</tbody>").children[0]
+        observed = str(row.children[2])
+        self.assertInHTML('<span class="difference">HTTP 503</span>', observed)
+        self.assertInHTML('<span class="difference">Verdict FAIL</span>', observed)
+        self.assertEqual(body.count('class="difference"'), 2)
 
     def test_duration_preserves_milliseconds_in_each_row(self):
         record(self.saved_run)
@@ -288,6 +296,7 @@ class SavedRunTests(TestCase):
             (1001, "1.001 s"),
             (1250, "1.25 s"),
             (60000, "60 s"),
+            (60001, "60.001 s"),
             (60010, "60.01 s"),
         ):
             with self.subTest(value=value):

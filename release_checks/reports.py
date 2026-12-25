@@ -34,24 +34,31 @@ def _observed_values(attempt: CheckAttempt) -> dict:
     return {"http_status": attempt.observed_status, "verdict": attempt.observed_verdict}
 
 
-def result_warning(attempt: CheckAttempt) -> str | None:
+def result_details(attempt: CheckAttempt) -> tuple[str | None, set[str]]:
+    """Explain contradictions and identify observed values to emphasise."""
     expected: Mapping[str, object] = _expected_values(attempt)
     observed = _observed_values(attempt)
-    if attempt.result == CheckResult.MATCH:
-        if match_is_consistent(expected, observed, attempt.failure_reason or None):
-            return None
+    differences: set[str] = set()
+    warning = None
+    if attempt.result == CheckResult.MATCH and not match_is_consistent(
+        expected, observed, attempt.failure_reason or None
+    ):
+        warning = "The recorded match has a failure diagnostic."
         for key, label in (("http_status", "HTTP status"), ("verdict", "verdict")):
             if observed[key] is None:
-                return f"The recorded match has no observed {label}."
+                warning = f"The recorded match has no observed {label}."
+                break
             if observed[key] != expected[key]:
-                return f"The recorded match conflicts with the observed {label}."
-        return "The recorded match has a failure diagnostic."
-    if attempt.result == CheckResult.MISMATCH:
-        if not any(
-            value is not None and value != expected[key]
+                warning = f"The recorded match conflicts with the observed {label}."
+                break
+    elif attempt.result == CheckResult.MISMATCH:
+        differences = {
+            key
             for key, value in observed.items()
-        ):
-            return "No observed difference supports the recorded mismatch."
+            if value is not None and value != expected[key]
+        }
+        if not differences:
+            warning = "No observed difference supports the recorded mismatch."
     elif (
         attempt.result
         in (
@@ -61,8 +68,8 @@ def result_warning(attempt: CheckAttempt) -> str | None:
         )
         and attempt.observed_verdict is not None
     ):
-        return "The recorded failure conflicts with the observed verdict."
-    return None
+        warning = "The recorded failure conflicts with the observed verdict."
+    return warning, differences
 
 
 @dataclass(frozen=True)

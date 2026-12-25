@@ -19,7 +19,7 @@
             </a>
             <span class="product">OrbiRig release checks</span>
             <nav aria-label="Run navigation">
-                {% if not latest_run %}
+                {% if run and not latest_run %}
                     <a href="{% url 'results' %}">Latest run</a>
                 {% endif %}
                 {% if run %}

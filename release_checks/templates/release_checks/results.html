@@ -27,7 +27,7 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
                     Download JSON
                 </a>
-                <small id="download-info">Schema v{{ schema_version }} · Saved data at download time</small>
+                <small id="download-info">Schema v{{ schema_version }} · Latest saved data for this run</small>
             </div>
         </div>
         <section class="sheet" aria-label="Run evidence">
@@ -52,7 +52,7 @@
                 </div>
             </dl>
             {% if progress.conflict %}
-                <p class="notice"><strong>The attempts differ from the saved plan.</strong> Wuecht results reflect the expectations recorded with each attempt.</p>
+                <p class="notice"><strong>The attempts differ from the saved plan.</strong> The summary counts matches against each attempt’s own expectations.</p>
             {% elif not suite %}
                 <p class="notice">
                     {% if progress.status == "unknown" %}
@@ -104,7 +104,7 @@
                     <dd>{% if run.wuecht_revision %}<code>{{ run.wuecht_revision }}</code>{% else %}Not recorded{% endif %}</dd>
                 </div>
                 <div>
-                    <dt>Target release label</dt>
+                    <dt>Declared target release</dt>
                     <dd>{{ run.supplied_release_label|default_if_none:"Not recorded" }}</dd>
                 </div>
                 <div>
@@ -118,8 +118,8 @@
         {% endif %}
     {% else %}
         <section class="empty">
-            <h1>No saved runs</h1>
-            <p>Run a release check in the same environment, then reload this page.</p>
+            <h1>No saved runs in this database</h1>
+            <p>Run a release check, then reload this page.</p>
             <dl>
                 <div>
                     <dt>Local environment</dt>

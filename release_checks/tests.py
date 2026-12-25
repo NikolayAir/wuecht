@@ -494,7 +494,8 @@ class ReleaseCheckTests(TestCase):
 
     def test_empty_page_and_read_only_methods(self):
         page = self.client.get("/")
-        self.assertContains(page, "No saved runs")
+        self.assertContains(page, "No saved runs in this database")
+        self.assertNotContains(page, "Latest run")
         self.assertContains(
             page, "<code>uv run --locked python manage.py check_release</code>"
         )
