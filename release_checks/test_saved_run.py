@@ -501,6 +501,21 @@ class SavedRunTests(TestCase):
             self.assertContains(page, 'href="/">Open the latest run', status_code=404)
             self.assertNotIn(str(self.saved_run.pk).encode(), page.content)
 
+    def test_a_missing_run_can_be_saved_after_the_first_lookup(self):
+        run_id = uuid4()
+        path = f"/runs/{run_id}/"
+        for url in (path, path + "report.json"):
+            for method in (self.client.get, self.client.head):
+                missing = method(url)
+                self.assertEqual(missing.status_code, 404)
+                self.assertIn("no-store", missing["Cache-Control"])
+                self.assertNotIn("Content-Disposition", missing)
+        CheckRun.objects.create(pk=run_id, target=TARGET)
+        self.assertContains(self.client.get(path), str(run_id))
+        self.assertEqual(
+            self.client.get(path + "report.json").json()["run_id"], str(run_id)
+        )
+
     def test_history_limits_and_ties_do_not_affect_direct_links(self):
         record(self.saved_run)
         start = now()
