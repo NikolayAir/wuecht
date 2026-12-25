@@ -43,17 +43,17 @@ def record(run, case="one", **changes):
 
 class SavedRunTests(TestCase):
     def setUp(self):
-        self.run = CheckRun.objects.create(
+        self.saved_run = CheckRun.objects.create(
             target=TARGET,
             check_suite=deepcopy(PLAN),
             wuecht_revision="a" * 40,
             supplied_release_label="Release candidate 3",
         )
-        self.path = f"/runs/{self.run.pk}/"
+        self.path = f"/runs/{self.saved_run.pk}/"
         self.download = self.path + "report.json"
 
     def test_run_selection_survives_later_runs_and_changed_active_cases(self):
-        record(self.run)
+        record(self.saved_run)
         original = self.client.get(self.path)
         self.assertContains(original, "1 of 2 cases recorded")
         self.assertContains(original, "No attempt recorded", count=1)
@@ -81,7 +81,7 @@ class SavedRunTests(TestCase):
             self.assertEqual(again.content, original.content)
             self.assertNotContains(again, str(later.pk))
             report = self.client.get(self.download).json()
-        self.assertEqual(report["run_id"], str(self.run.pk))
+        self.assertEqual(report["run_id"], str(self.saved_run.pk))
         self.assertEqual(report["check_suite"], PLAN)
         self.assertEqual([a["case_id"] for a in report["attempts"]], ["one"])
         self.assertIsNone(report["target"]["verified_revision"])
@@ -91,7 +91,7 @@ class SavedRunTests(TestCase):
         self.assertContains(before, "0 of 2 cases recorded")
         self.assertContains(before, "No attempt recorded", count=2)
         record(
-            self.run,
+            self.saved_run,
             "two",
             expected_status=200,
             expected_verdict="FAIL",
@@ -101,7 +101,7 @@ class SavedRunTests(TestCase):
         report = self.client.get(self.download).json()
         self.assertEqual(report["completion"]["recorded_cases"], 1)
         self.assertEqual(report["attempts"][0]["case_id"], "two")
-        record(self.run)
+        record(self.saved_run)
         after = self.client.get(self.path)
         self.assertContains(after, "2 matched")
         self.assertNotContains(after, "No attempt recorded")
@@ -116,9 +116,9 @@ class SavedRunTests(TestCase):
         )
 
     def test_legacy_invalid_and_conflicting_plans_keep_the_attempts(self):
-        record(self.run)
+        record(self.saved_run)
         record(
-            self.run,
+            self.saved_run,
             "other",
             result="timeout",
             observed_verdict=None,
@@ -131,8 +131,8 @@ class SavedRunTests(TestCase):
             (PLAN, "Outside the saved plan"),
         ):
             with self.subTest(state=state, suite=suite):
-                self.run.check_suite = suite
-                self.run.save(update_fields=["check_suite"])
+                self.saved_run.check_suite = suite
+                self.saved_run.save(update_fields=["check_suite"])
                 page = self.client.get(self.path)
                 self.assertContains(page, state)
                 self.assertContains(page, "No verdict.")
@@ -145,15 +145,15 @@ class SavedRunTests(TestCase):
                     page, "No attempt recorded", count=int(suite == PLAN)
                 )
                 output = StringIO()
-                call_command("export_run", str(self.run.pk), stdout=output)
+                call_command("export_run", str(self.saved_run.pk), stdout=output)
                 self.assertEqual(
                     self.client.get(self.download).content, output.getvalue().encode()
                 )
 
     def test_conflicting_expectations_remain_distinct_at_equal_counts(self):
-        record(self.run, expected_status=200, observed_status=200)
+        record(self.saved_run, expected_status=200, observed_status=200)
         record(
-            self.run,
+            self.saved_run,
             "two",
             expected_status=200,
             expected_verdict="FAIL",
@@ -172,8 +172,10 @@ class SavedRunTests(TestCase):
         self.assertContains(page, "Unexpected OrbiRig verdict.")
 
     def test_complete_plan_does_not_imply_a_match_or_a_known_verdict(self):
-        record(self.run)
-        attempt = record(self.run, "two", expected_status=200, expected_verdict="FAIL")
+        record(self.saved_run)
+        attempt = record(
+            self.saved_run, "two", expected_status=200, expected_verdict="FAIL"
+        )
         for result, label, status, verdict in (
             ("mismatch", "Mismatch", 503, "FAIL"),
             ("timeout", "Timeout", 200, None),
@@ -209,12 +211,12 @@ class SavedRunTests(TestCase):
 
     def test_saved_text_is_escaped_in_the_run_and_history(self):
         value = '<script>alert("evidence")</script>'
-        self.run.supplied_release_label = value
-        self.run.target = TARGET + value
-        self.run.check_suite["cases"][0]["telemetry_mode"] = value
-        self.run.save()
+        self.saved_run.supplied_release_label = value
+        self.saved_run.target = TARGET + value
+        self.saved_run.check_suite["cases"][0]["telemetry_mode"] = value
+        self.saved_run.save()
         record(
-            self.run,
+            self.saved_run,
             result="request_failed",
             observed_status=None,
             observed_verdict=None,
@@ -242,7 +244,7 @@ class SavedRunTests(TestCase):
                 self.assertIn("no-store", self.client.get(path)["Cache-Control"])
                 for method in ("POST", "PUT", "PATCH", "DELETE"):
                     self.assertEqual(self.client.generic(method, path).status_code, 405)
-        self.assertEqual(CheckRun.objects.get(), self.run)
+        self.assertEqual(CheckRun.objects.get(), self.saved_run)
         self.assertFalse(CheckAttempt.objects.exists())
 
     def test_invalid_or_unknown_id_never_selects_the_latest_run(self):
@@ -250,10 +252,10 @@ class SavedRunTests(TestCase):
             page = self.client.get(f"/runs/{value}/")
             self.assertContains(page, "Page not found", status_code=404)
             self.assertContains(page, 'href="/">Open the latest run', status_code=404)
-            self.assertNotIn(str(self.run.pk).encode(), page.content)
+            self.assertNotIn(str(self.saved_run.pk).encode(), page.content)
 
     def test_history_limits_and_ties_do_not_affect_direct_links(self):
-        record(self.run)
+        record(self.saved_run)
         start = now()
         for index in range(1, 23):
             run = CheckRun.objects.create(

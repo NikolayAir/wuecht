@@ -25,7 +25,7 @@ def _saved_run(run_id):
 def download_report(request, run_id):
     run, attempts = _saved_run(run_id)
     return HttpResponse(
-        serialise_run(run, attempts),
+        serialise_run(run, attempts).encode("utf-8"),
         content_type="application/json",
         headers={"Content-Disposition": f'attachment; filename="wuecht-{run.pk}.json"'},
     )

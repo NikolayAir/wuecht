@@ -18,7 +18,10 @@ def _utc(value: datetime) -> str:
 
 
 def _expected_values(attempt: CheckAttempt) -> ExpectedValues:
-    return {"http_status": attempt.expected_status, "verdict": attempt.expected_verdict}
+    return {
+        "http_status": cast(int, attempt.expected_status),
+        "verdict": cast(str, attempt.expected_verdict),
+    }
 
 
 @dataclass(frozen=True)
@@ -39,7 +42,7 @@ def case_rows(
     suite: CheckSuiteSnapshot | None, attempts: list[CheckAttempt]
 ) -> list[CaseRow]:
     # Keep unmatched attempts visible, including every attempt without a valid plan.
-    remaining = {attempt.case: attempt for attempt in attempts}
+    remaining = {cast(str, attempt.case): attempt for attempt in attempts}
     cases = suite["cases"] if suite is not None else []
     rows = [CaseRow(case, remaining.pop(case["id"], None)) for case in cases]
     rows.extend(CaseRow(None, attempt) for attempt in remaining.values())
