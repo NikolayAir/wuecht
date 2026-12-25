@@ -1,16 +1,22 @@
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
 
 from .models import (
     CheckAttempt,
+    CheckResult,
     CheckRun,
     CheckSuiteSnapshot,
     ExpectedCase,
     ExpectedValues,
 )
-from .report_contract import REPORT_SCHEMA_VERSION, saved_expectations
+from .report_contract import (
+    REPORT_SCHEMA_VERSION,
+    match_is_consistent,
+    saved_expectations,
+)
 
 
 def _utc(value: datetime) -> str:
@@ -22,6 +28,41 @@ def _expected_values(attempt: CheckAttempt) -> ExpectedValues:
         "http_status": cast(int, attempt.expected_status),
         "verdict": cast(str, attempt.expected_verdict),
     }
+
+
+def _observed_values(attempt: CheckAttempt) -> dict:
+    return {"http_status": attempt.observed_status, "verdict": attempt.observed_verdict}
+
+
+def result_warning(attempt: CheckAttempt) -> str | None:
+    expected: Mapping[str, object] = _expected_values(attempt)
+    observed = _observed_values(attempt)
+    if attempt.result == CheckResult.MATCH:
+        if match_is_consistent(expected, observed, attempt.failure_reason or None):
+            return None
+        for key, label in (("http_status", "HTTP status"), ("verdict", "verdict")):
+            if observed[key] is None:
+                return f"The recorded match has no observed {label}."
+            if observed[key] != expected[key]:
+                return f"The recorded match conflicts with the observed {label}."
+        return "The recorded match has a failure diagnostic."
+    if attempt.result == CheckResult.MISMATCH:
+        if not any(
+            value is not None and value != expected[key]
+            for key, value in observed.items()
+        ):
+            return "No observed difference supports the recorded mismatch."
+    elif (
+        attempt.result
+        in (
+            CheckResult.TIMEOUT,
+            CheckResult.REQUEST_FAILED,
+            CheckResult.UNUSABLE_RESPONSE,
+        )
+        and attempt.observed_verdict is not None
+    ):
+        return "The recorded failure conflicts with the observed verdict."
+    return None
 
 
 @dataclass(frozen=True)
@@ -54,10 +95,7 @@ def _attempt_payload(attempt: CheckAttempt) -> dict[str, object]:
         "case_id": attempt.case,
         "started_at": _utc(cast(datetime, attempt.started_at)),
         "expected": _expected_values(attempt),
-        "observed": {
-            "http_status": attempt.observed_status,
-            "verdict": attempt.observed_verdict,
-        },
+        "observed": _observed_values(attempt),
         "result": attempt.result,
         "elapsed_ms": attempt.elapsed_ms,
         "failure_reason": attempt.failure_reason or None,

@@ -163,7 +163,7 @@ td span, .detail, .progress strong { display: block; }
 .duration, thead th:last-child { text-align: right; }
 .result { color: var(--negative); background: var(--negative-bg); }
 .result[data-result="match"] { color: var(--positive); background: var(--positive-bg); }
-.incomplete, .result[data-result="timeout"], .result[data-result="unusable_response"] {
+.incomplete, .result[data-result="inconsistent"], .result[data-result="timeout"], .result[data-result="unusable_response"] {
     color: var(--warning);
     background: var(--warning-bg);
     border-color: transparent;

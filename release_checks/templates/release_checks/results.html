@@ -19,6 +19,7 @@
                 <p class="summary">
                     {% include "release_checks/count.html" %}
                     {% if counts.match %}<span>{{ counts.match }} matched</span>{% endif %}
+                    {% if counts.inconsistent %}<span>{{ counts.inconsistent }} inconsistent result{{ counts.inconsistent|pluralize }}</span>{% endif %}
                     {% if counts.mismatch %}<span>{{ counts.mismatch }} mismatch{{ counts.mismatch|pluralize:"es" }}</span>{% endif %}
                     {% if counts.timeout %}<span>{{ counts.timeout }} timed out</span>{% endif %}
                     {% if counts.request_failed %}<span>{{ counts.request_failed }} request{{ counts.request_failed|pluralize }} failed</span>{% endif %}

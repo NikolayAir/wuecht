@@ -14,7 +14,13 @@
     </td>
     <td class="outcome">
         <span class="compact" aria-hidden="true">Wuecht result</span>
-        <strong class="result" data-result="{{ attempt.result }}">{{ attempt.get_result_display }}</strong>
+        {% if attempt.warning %}
+            <strong class="result" data-result="inconsistent">Inconsistent result</strong>
+            <span class="detail">Recorded result: {{ attempt.result }}</span>
+            <span class="warning">{{ attempt.warning }}</span>
+        {% else %}
+            <strong class="result" data-result="{{ attempt.result }}">{{ attempt.get_result_display }}</strong>
+        {% endif %}
         {% if attempt.failure_reason %}<span class="detail">{{ attempt.failure_reason }}</span>{% endif %}
     </td>
     <td class="checked">

@@ -9,7 +9,7 @@ from django.views.decorators.http import require_safe
 
 from .models import CheckAttempt, CheckRun
 from .report_contract import REPORT_SCHEMA_VERSION, saved_expectations
-from .reports import case_rows, run_progress, serialise_run
+from .reports import case_rows, result_warning, run_progress, serialise_run
 
 RECENT_LIMIT = 20
 
@@ -35,6 +35,10 @@ def _run_context(run, attempts):
     suite = run.saved_suite
     valid_suite = suite if saved_expectations(suite) is not None else None
     rows = case_rows(valid_suite, attempts)
+    counts = Counter()
+    for attempt in attempts:
+        attempt.warning = result_warning(attempt)
+        counts["inconsistent" if attempt.warning else attempt.result] += 1
     return {
         "run": run,
         "suite": valid_suite,
@@ -42,7 +46,7 @@ def _run_context(run, attempts):
         "conflict": valid_suite is not None
         and any(row.planned is None or row.conflicting_expectations for row in rows),
         "progress": run_progress(suite, attempts),
-        "counts": Counter(a.result for a in attempts),
+        "counts": counts,
         "schema_version": REPORT_SCHEMA_VERSION,
     }
 
@@ -72,6 +76,7 @@ def results(request):
                 .order_by("-started_at", "-pk")[:RECENT_LIMIT]
             )
             for attempt in recent_attempts:
+                attempt.warning = result_warning(attempt)
                 attempt.progress = run_progress(
                     attempt.run.saved_suite, list(attempt.run.attempts.all())
                 )

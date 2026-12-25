@@ -234,6 +234,89 @@ class SavedRunTests(TestCase):
         self.assertContains(page, "Mismatch")
         self.assertContains(page, "Unexpected OrbiRig verdict.")
 
+    def test_inconsistent_matches_keep_the_saved_evidence_in_all_views(self):
+        record(self.saved_run)
+        attempt = record(
+            self.saved_run,
+            "two",
+            expected_status=200,
+            expected_verdict="FAIL",
+        )
+        for status, verdict, reason, message in (
+            (200, None, "", "The recorded match has no observed verdict."),
+            (
+                200,
+                "PASS",
+                "Unexpected OrbiRig verdict.",
+                "The recorded match conflicts with the observed verdict.",
+            ),
+            (None, "FAIL", "", "The recorded match has no observed HTTP status."),
+            (
+                503,
+                "FAIL",
+                "",
+                "The recorded match conflicts with the observed HTTP status.",
+            ),
+            (
+                200,
+                "FAIL",
+                "Transport error.",
+                "The recorded match has a failure diagnostic.",
+            ),
+        ):
+            with self.subTest(status=status, verdict=verdict, reason=reason):
+                attempt.observed_status = status
+                attempt.observed_verdict = verdict
+                attempt.failure_reason = reason
+                attempt.full_clean()
+                attempt.save()
+                before = self.client.get(self.download)
+                for url in (self.path, "/"):
+                    page = self.client.get(url)
+                    self.assertContains(page, "<span>1 matched</span>")
+                    self.assertContains(page, "<span>1 inconsistent result</span>")
+                    body = table_body(page, "cases")
+                    self.assertEqual(body.count('data-result="match"'), 1)
+                    self.assertIn("Inconsistent result", body)
+                    self.assertIn("Recorded result: match", body)
+                    self.assertIn(message, body)
+                    if reason:
+                        self.assertIn(reason, body)
+                report = before.json()
+                self.assertEqual(report["completion"]["status"], "complete")
+                saved = report["attempts"][1]
+                self.assertEqual(saved["result"], "match")
+                self.assertEqual(
+                    saved["observed"], {"http_status": status, "verdict": verdict}
+                )
+                self.assertEqual(saved["failure_reason"], reason or None)
+                self.assertEqual(self.client.get(self.download).content, before.content)
+
+        CheckRun.objects.create(target=TARGET)
+        history = table_body(self.client.get("/"), "previous")
+        self.assertIn("Inconsistent result", history)
+        self.assertIn("Recorded result: match", history)
+        self.assertIn("Transport error.", history)
+        self.assertEqual(history.count('data-result="match"'), 1)
+
+    def test_other_results_can_contradict_the_observations(self):
+        attempt = record(self.saved_run)
+        for result in ("mismatch", "timeout", "request_failed", "unusable_response"):
+            with self.subTest(result=result):
+                attempt.result = result
+                attempt.save()
+                page = self.client.get(self.path)
+                self.assertContains(page, f"Recorded result: {result}")
+                self.assertContains(page, "1 inconsistent result")
+                self.assertNotContains(page, "1 matched")
+        attempt.result = "mismatch"
+        attempt.observed_status = 503
+        attempt.observed_verdict = None
+        attempt.save()
+        page = self.client.get(self.path)
+        self.assertContains(page, "1 mismatch")
+        self.assertNotContains(page, "Inconsistent result")
+
     def test_complete_plan_does_not_imply_a_match_or_a_known_verdict(self):
         record(self.saved_run)
         attempt = record(

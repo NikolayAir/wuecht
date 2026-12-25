@@ -1,3 +1,4 @@
+from collections.abc import Mapping
 from datetime import datetime
 
 from .strict_json import load_json
@@ -56,6 +57,14 @@ def _is_timestamp(value: object) -> bool:
     return True
 
 
+def match_is_consistent(
+    expected: Mapping[str, object],
+    observed: Mapping[str, object],
+    failure_reason: str | None,
+) -> bool:
+    return observed == expected and failure_reason is None
+
+
 def _validate_attempt(attempt: dict, expected: dict) -> None:
     observed = attempt["observed"]
     if (
@@ -77,8 +86,8 @@ def _validate_attempt(attempt: dict, expected: dict) -> None:
         )
     ):
         raise ValueError("Invalid recorded attempt.")
-    if attempt["result"] == "match" and (
-        observed != expected or attempt["failure_reason"] is not None
+    if attempt["result"] == "match" and not match_is_consistent(
+        expected, observed, attempt["failure_reason"]
     ):
         raise ValueError("A matching attempt must contain the expected observations.")
 
