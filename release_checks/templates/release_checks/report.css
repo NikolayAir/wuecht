@@ -96,7 +96,8 @@ nav button, #display select { scroll-margin-block: .5rem; }
 }
 
 main { padding-block: 2rem 4rem; }
-.overview { justify-content: space-between; flex-wrap: wrap; margin-bottom: 1.25rem; gap: 1rem; }
+.overview { flex-wrap: wrap; margin-bottom: 1.25rem; gap: 1rem; container-type: inline-size; }
+.overview > :first-child { flex: 1 1 25rem; min-width: 0; }
 .run-heading { flex-wrap: wrap; gap: .8rem; }
 h1 { font-size: 1.875rem; line-height: 1.2; letter-spacing: -.035em; font-weight: 680; }
 h2 { font-size: 1.2rem; line-height: 1.3; letter-spacing: -.015em; margin-bottom: .85rem; }
@@ -239,8 +240,10 @@ td span, .detail, .progress strong, .progress span { display: block; }
     tbody tr { grid-template-columns: minmax(0, 1fr); }
     .cases .missing { grid-column: auto; }
 }
-@media (max-width: 54rem) {
+@container (max-width: 46em) {
     .export { justify-items: start; }
+}
+@media (max-width: 54rem) {
     .product { display: none; }
     nav button span { display: none; }
 }
