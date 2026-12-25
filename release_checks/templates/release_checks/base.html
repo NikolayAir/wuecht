@@ -28,9 +28,60 @@
                         History
                     </a>
                 {% endif %}
+                <button hidden type="button" popovertarget="display" aria-label="Display settings">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path fill="currentColor" d="M12 3a9 9 0 0 0 0 18Z"/></svg>
+                    <span>Display</span>
+                </button>
+                <div id="display" popover hidden>
+                    <label>Theme
+                        <select name="theme">
+                            <option value="system">System</option>
+                            <option value="day">Day</option>
+                            <option value="night">Night</option>
+                        </select>
+                    </label>
+                    <label>Text size
+                        <select name="size">
+                            <option value="small">Small</option>
+                            <option value="medium" selected>Medium</option>
+                            <option value="large">Large</option>
+                        </select>
+                    </label>
+                </div>
             </nav>
         </div>
     </header>
+    <script>
+        const panel = document.getElementById("display");
+        if ("showPopover" in panel) {
+            const toggle = document.querySelector("[popovertarget]");
+            toggle.hidden = panel.hidden = false;
+            const root = document.documentElement;
+            for (const select of panel.querySelectorAll("select")) {
+                const key = "wuecht." + select.name;
+                function restore() {
+                    try {
+                        const saved = localStorage.getItem(key);
+                        if (Array.from(select.options).some(option => option.value === saved)) {
+                            select.value = saved;
+                        }
+                    } catch { /* Storage is optional. */ }
+                    root.dataset[select.name] = select.value;
+                }
+                restore();
+                window.addEventListener("pageshow", restore);
+                select.addEventListener("change", () => {
+                    root.dataset[select.name] = select.value;
+                    try {
+                        localStorage.setItem(key, select.value);
+                    } catch { /* Keep the choice on the current page. */ }
+                });
+            }
+            panel.addEventListener("focusout", event => {
+                if (event.relatedTarget && !panel.contains(event.relatedTarget)) panel.hidePopover();
+            });
+        }
+    </script>
     <main class="wrap" id="main" tabindex="-1">
         {% block content %}{% endblock %}
     </main>
