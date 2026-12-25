@@ -1,5 +1,5 @@
-{% if progress.expected_cases is None %}
+{% if progress.expected_cases is None or progress.recorded_cases > progress.expected_cases %}
     <span>{{ progress.recorded_cases }} case{{ progress.recorded_cases|pluralize }} recorded</span>
 {% else %}
-    <span>{{ progress.recorded_cases }} of {{ progress.expected_cases }} cases recorded</span>
+    <span>{{ progress.recorded_cases }} of {{ progress.expected_cases }} case{{ progress.expected_cases|pluralize }} recorded</span>
 {% endif %}

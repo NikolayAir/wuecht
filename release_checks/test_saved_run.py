@@ -138,6 +138,9 @@ class SavedRunTests(TestCase):
                 self.assertContains(page, "No verdict.")
                 self.assertContains(page, "Verdict unknown")
                 self.assertContains(page, "<code>other</code>")
+                if suite == {"cases": []}:
+                    self.assertContains(page, "2 cases recorded")
+                    self.assertNotContains(page, "2 of 0")
                 self.assertContains(
                     page, "Incomplete run", count=int(suite is not None)
                 )
@@ -149,6 +152,22 @@ class SavedRunTests(TestCase):
                 self.assertEqual(
                     self.client.get(self.download).content, output.getvalue().encode()
                 )
+
+    def test_extra_attempt_is_visible_without_an_impossible_coverage_ratio(self):
+        record(self.saved_run)
+        record(self.saved_run, "extra")
+        self.saved_run.check_suite["cases"].pop()
+        self.saved_run.save(update_fields=["check_suite"])
+        page = self.client.get(self.path)
+        self.assertContains(page, "2 cases recorded")
+        self.assertContains(page, "Incomplete run")
+        self.assertNotContains(page, "2 of 1")
+        self.assertContains(page, "Outside the saved plan")
+        self.assertContains(page, "<code>extra</code>")
+        self.assertEqual(
+            self.client.get(self.download).json()["completion"],
+            {"status": "incomplete", "expected_cases": 1, "recorded_cases": 2},
+        )
 
     def test_conflicting_expectations_remain_distinct_at_equal_counts(self):
         record(self.saved_run, expected_status=200, observed_status=200)

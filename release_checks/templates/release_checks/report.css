@@ -168,7 +168,7 @@ td span, .detail, .progress strong { display: block; }
     background: var(--warning-bg);
     border-color: transparent;
 }
-.warning { color: var(--warning); font-size: .875rem; font-weight: 600; }
+.warning { display: block; color: var(--warning); font-size: .875rem; font-weight: 600; }
 .compact { display: none; }
 .sheet { container-type: inline-size; }
 .cases thead th:first-child { width: 23%; }
