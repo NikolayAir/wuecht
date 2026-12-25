@@ -1,3 +1,4 @@
+import re
 from copy import deepcopy
 from io import StringIO
 from unittest.mock import patch
@@ -5,6 +6,7 @@ from uuid import UUID, uuid4
 
 from django.core.management import call_command
 from django.test import TestCase
+from django.test.html import parse_html
 from django.utils.timezone import now
 
 from .models import CheckAttempt, CheckRun
@@ -39,6 +41,11 @@ def record(run, case="one", **changes):
         "elapsed_ms": 0,
     }
     return CheckAttempt.objects.create(run=run, case=case, **(values | changes))
+
+
+def table_body(page, name):
+    table = page.content.decode().split(f'<table class="{name}"', 1)[1]
+    return table.split("<tbody>", 1)[1].split("</tbody>", 1)[0]
 
 
 class SavedRunTests(TestCase):
@@ -169,6 +176,43 @@ class SavedRunTests(TestCase):
             {"status": "incomplete", "expected_cases": 1, "recorded_cases": 2},
         )
 
+    def test_mismatch_summary_and_observations_belong_to_the_right_case(self):
+        record(self.saved_run, elapsed_ms=194)
+        record(
+            self.saved_run,
+            "two",
+            expected_status=200,
+            expected_verdict="FAIL",
+            observed_status=200,
+            observed_verdict="PASS",
+            result="mismatch",
+            elapsed_ms=837,
+            failure_reason="Unexpected OrbiRig verdict.",
+        )
+        page = self.client.get(self.path)
+        self.assertContains(
+            page,
+            '<p class="summary"><span>2 of 2 cases recorded</span>'
+            "<span>1 matched</span><span>1 mismatch</span></p>",
+            html=True,
+        )
+        for name in ("cases", "previous"):
+            with self.subTest(table=name):
+                if name == "previous":
+                    CheckRun.objects.create(target=TARGET)
+                    page = self.client.get("/")
+                rows = parse_html("<tbody>" + table_body(page, name) + "</tbody>")
+                first, second = rows.children
+                one, two = (first, second) if name == "cases" else (second, first)
+                self.assertInHTML("<code>one</code>", str(one.children[0]))
+                self.assertInHTML("<code>two</code>", str(two.children[0]))
+                expected, observed, result, _, duration = two.children[-5:]
+                self.assertIn("Verdict FAIL", str(expected))
+                self.assertIn("Verdict PASS", str(observed))
+                self.assertIn("Mismatch", str(result))
+                self.assertEqual(duration.children[-1], "837 ms")
+                self.assertEqual(one.children[-1].children[-1], "194 ms")
+
     def test_conflicting_expectations_remain_distinct_at_equal_counts(self):
         record(self.saved_run, expected_status=200, observed_status=200)
         record(
@@ -287,3 +331,24 @@ class SavedRunTests(TestCase):
         self.assertEqual(len(page.context["recent_attempts"]), 20)
         self.assertNotContains(page, self.path)
         self.assertContains(self.client.get(self.path), "1 of 2 cases recorded")
+
+    def test_tied_history_links_are_ordered_and_limited_in_each_table(self):
+        start = now()
+        for index in range(1, 23):
+            # Attempt order follows insertion, independently of the run UUID.
+            run = CheckRun.objects.create(
+                id=UUID(int=100 - index), target=TARGET, started_at=start
+            )
+            record(run, started_at=start)
+            CheckRun.objects.create(id=UUID(int=index), target=TARGET, started_at=start)
+        CheckRun.objects.create(target=TARGET, started_at=now())
+        page = self.client.get("/")
+        for name, ids in (
+            ("previous", range(78, 98)),
+            ("no-attempts", range(22, 2, -1)),
+        ):
+            with self.subTest(table=name):
+                self.assertEqual(
+                    re.findall('href="([^"]+)"', table_body(page, name)),
+                    [f"/runs/{UUID(int=value)}/" for value in ids],
+                )
