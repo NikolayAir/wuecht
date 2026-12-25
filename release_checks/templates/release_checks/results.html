@@ -1,5 +1,7 @@
 {% extends "release_checks/base.html" %}
 
+{% load report_values %}
+
 {% block title %}{% if latest_run %}Latest run{% elif run %}Saved run{% else %}Release checks{% endif %}{% if run %} · {{ run.pk }}{% endif %}{% endblock %}
 
 {% block content %}
@@ -31,7 +33,7 @@
                     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5"/></svg>
                     Download JSON
                 </a>
-                <small id="download-info">Schema v{{ schema_version }} · Latest saved data for this run</small>
+                <small id="download-info">Schema v{{ schema_version }} · Saved data at download time</small>
             </div>
         </div>
         <section class="sheet" aria-label="Run evidence">
@@ -52,7 +54,7 @@
                 </div>
                 <div>
                     <dt>Target</dt>
-                    <dd><code>{{ run.target }}</code></dd>
+                    <dd><code>{{ run.target|break_url }}</code></dd>
                 </div>
             </dl>
             {% if conflict %}
@@ -109,7 +111,7 @@
                     <dd>{% if run.wuecht_revision %}<code>{{ run.wuecht_revision }}</code>{% else %}Not recorded{% endif %}</dd>
                 </div>
                 <div>
-                    <dt>Declared target release</dt>
+                    <dt>Target release label</dt>
                     <dd>{{ run.supplied_release_label|default_if_none:"Not recorded" }}</dd>
                 </div>
                 <div>
@@ -123,9 +125,18 @@
         {% endif %}
     {% else %}
         <section class="empty">
-            <h1>No checks have run.</h1>
-            <p>Run <code>python manage.py check_release</code> in the environment that serves this report, then reload the page.</p>
-            <p>In Docker, use <code>docker compose exec web python manage.py check_release</code>.</p>
+            <h1>No saved runs</h1>
+            <p>Run a release check in the same environment, then reload this page.</p>
+            <dl>
+                <div>
+                    <dt>Local environment</dt>
+                    <dd><code>uv run --locked python manage.py check_release</code></dd>
+                </div>
+                <div>
+                    <dt>Docker Compose</dt>
+                    <dd><code>docker compose exec web python manage.py check_release</code></dd>
+                </div>
+            </dl>
         </section>
     {% endif %}
 {% endblock %}

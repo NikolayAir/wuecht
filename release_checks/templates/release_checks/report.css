@@ -135,7 +135,10 @@ small { font-size: .8125rem; }
     box-shadow: 0 2px 4px #132d4005;
 }
 .empty { padding: clamp(1rem, 4vw, 3rem); }
-.empty p { margin-block: 1rem; }
+.empty p { margin-block: .75rem 1.5rem; }
+.empty dl { padding: 0; justify-items: start; }
+.empty code { display: block; padding: .65rem .85rem; background: var(--tint); border-radius: .4rem; user-select: all; }
+.difference { font-weight: 700; color: var(--negative); }
 dl { display: grid; gap: 1rem 1.5rem; padding: 1.25rem 1.5rem; }
 .identity { grid-template-columns: auto auto minmax(0, 1fr); }
 .provenance { grid-template-columns: 1.05fr 1.65fr 1fr 1fr; border-top: 1px solid var(--line); }
@@ -237,6 +240,7 @@ td span, .detail, .progress strong, .progress span { display: block; }
     .cases .missing { grid-column: auto; }
 }
 @media (max-width: 54rem) {
+    .export { justify-items: start; }
     .product { display: none; }
     nav button span { display: none; }
 }
@@ -247,7 +251,6 @@ td span, .detail, .progress strong, .progress span { display: block; }
     .bar { min-height: 3.75rem; }
     nav { gap: .25rem; }
     nav a, nav button { padding-inline: .35rem; }
-    .export { justify-items: start; }
     .summary span:first-child { flex-basis: 100%; }
     .summary span:nth-child(2) { border: 0; padding: 0; }
 }

@@ -129,7 +129,7 @@ class ReleaseCheckTests(TestCase):
 
         page = self.client.get("/")
         self.assertContains(page, str(run.pk))
-        self.assertContains(page, FIXTURE_TARGET)
+        self.assertIn(FIXTURE_TARGET, page.content.decode().replace("<wbr>", ""))
         self.assertContains(page, " UTC")
         self.assertContains(page, "2 of 2 cases recorded", count=1)
         self.assertNotContains(page, "Coverage incomplete")
@@ -493,7 +493,14 @@ class ReleaseCheckTests(TestCase):
         self.assertNotContains(page, str(runs[0].pk))
 
     def test_empty_page_and_read_only_methods(self):
-        self.assertContains(self.client.get("/"), "No checks have run.")
+        page = self.client.get("/")
+        self.assertContains(page, "No saved runs")
+        self.assertContains(
+            page, "<code>uv run --locked python manage.py check_release</code>"
+        )
+        self.assertContains(
+            page, "<code>docker compose exec web python manage.py check_release</code>"
+        )
         self.assertEqual(self.client.head("/").status_code, 200)
         self.assertEqual(self.client.post("/").status_code, 405)
         self.assertFalse(CheckRun.objects.exists())

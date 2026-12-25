@@ -77,7 +77,7 @@ class SavedRunTests(TestCase):
         self.assertContains(
             original, "<dt>Verified target revision</dt><dd>Unknown</dd>", html=True
         )
-        self.assertContains(original, TARGET)
+        self.assertIn(TARGET, original.content.decode().replace("<wbr>", ""))
 
         later = CheckRun.objects.create(target="https://later.example.test")
         home = self.client.get("/")
@@ -245,9 +245,59 @@ class SavedRunTests(TestCase):
                 expected, observed, result, _, duration = two.children[-5:]
                 self.assertIn("Verdict FAIL", str(expected))
                 self.assertIn("Verdict PASS", str(observed))
+                self.assertInHTML(
+                    '<span class="difference">Verdict PASS</span>', str(observed)
+                )
+                self.assertNotIn("difference", str(expected))
                 self.assertIn("Mismatch", str(result))
+                self.assertIn("Unexpected OrbiRig verdict.", str(result))
                 self.assertEqual(duration.children[-1], "837 ms")
                 self.assertEqual(one.children[-1].children[-1], "194 ms")
+
+    def test_only_different_observations_are_emphasised(self):
+        record(self.saved_run, observed_status=503, result="mismatch")
+        record(
+            self.saved_run,
+            "two",
+            expected_status=200,
+            expected_verdict="FAIL",
+            observed_status=200,
+            observed_verdict="FAIL",
+        )
+        body = table_body(self.client.get(self.path), "cases")
+        self.assertInHTML('<span class="difference">HTTP 503</span>', body)
+        self.assertEqual(body.count('class="difference"'), 1)
+        self.assertIn('data-result="match">Matched', body)
+
+    def test_duration_preserves_milliseconds_in_each_row(self):
+        record(self.saved_run)
+        attempt = record(
+            self.saved_run,
+            "two",
+            expected_status=200,
+            expected_verdict="FAIL",
+            observed_status=200,
+            observed_verdict="FAIL",
+        )
+        for value, text in (
+            (999, "999 ms"),
+            (1000, "1 s"),
+            (1001, "1.001 s"),
+            (1250, "1.25 s"),
+            (60000, "60 s"),
+            (60010, "60.01 s"),
+        ):
+            with self.subTest(value=value):
+                attempt.elapsed_ms = value
+                attempt.save()
+                body = table_body(self.client.get(self.path), "cases")
+                one, two = parse_html("<tbody>" + body + "</tbody>").children
+                self.assertEqual(one.children[-1].children[-1], "0 ms")
+                self.assertEqual(two.children[-1].children[-1], text)
+                self.assertEqual(
+                    self.client.get(self.download).json()["attempts"][1]["elapsed_ms"],
+                    value,
+                )
 
     def test_conflicting_expectations_remain_distinct_at_equal_counts(self):
         record(self.saved_run, expected_status=200, observed_status=200)
@@ -394,6 +444,17 @@ class SavedRunTests(TestCase):
                     report["attempts"][1]["observed"],
                     {"http_status": status, "verdict": verdict},
                 )
+
+    def test_target_breaks_preserve_the_url_and_escape_its_query(self):
+        target = TARGET + "?a=1&b=<value>"
+        self.saved_run.target = target
+        self.saved_run.save()
+        self.assertContains(
+            self.client.get(self.path),
+            "https://<wbr>orbirig.<wbr>example.<wbr>test/<wbr>api/<wbr>verify/<wbr>"
+            "observation?<wbr>a=<wbr>1&amp;<wbr>b=&lt;value&gt;",
+        )
+        self.assertEqual(self.client.get(self.download).json()["target"]["url"], target)
 
     def test_saved_text_is_escaped_in_the_run_and_history(self):
         value = '<script>alert("evidence")</script>'

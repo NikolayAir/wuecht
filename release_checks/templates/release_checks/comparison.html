@@ -1,3 +1,4 @@
+{% load report_values %}
 {% if attempt %}
     <td>
         <span class="compact" aria-hidden="true">Expected</span>
@@ -9,8 +10,8 @@
     </td>
     <td>
         <span class="compact" aria-hidden="true">Observed</span>
-        <span>HTTP {{ attempt.observed_status|default_if_none:"unknown" }}</span>
-        <span>Verdict {{ attempt.observed_verdict|default_if_none:"unknown" }}</span>
+        <span{% if attempt.result == "mismatch" and attempt.observed_status != None and attempt.observed_status != attempt.expected_status %} class="difference"{% endif %}>HTTP {{ attempt.observed_status|default_if_none:"unknown" }}</span>
+        <span{% if attempt.result == "mismatch" and attempt.observed_verdict != None and attempt.observed_verdict != attempt.expected_verdict %} class="difference"{% endif %}>Verdict {{ attempt.observed_verdict|default_if_none:"unknown" }}</span>
     </td>
     <td class="outcome">
         <span class="compact" aria-hidden="true">Wuecht result</span>
@@ -27,7 +28,7 @@
         <span class="compact" aria-hidden="true">Start (UTC)</span>
         <time datetime="{{ attempt.started_at|date:'c' }}">{{ attempt.started_at|date:"H:i:s" }}<span class="detail">{{ attempt.started_at|date:"j M Y" }}</span></time>
     </td>
-    <td class="duration"><span class="compact" aria-hidden="true">Duration</span>{{ attempt.elapsed_ms }} ms</td>
+    <td class="duration"><span class="compact" aria-hidden="true">Duration</span>{{ attempt.elapsed_ms|duration }}</td>
 {% else %}
     <td>
         <span class="compact" aria-hidden="true">Expected</span>

@@ -1,5 +1,6 @@
+{% load report_values %}
 <section class="history" aria-labelledby="history">
-    <h2 id="history" tabindex="-1">Recent attempts from previous runs</h2>
+    <h2 id="history" tabindex="-1">Attempts from earlier runs</h2>
     {% if recent_attempts %}
         <div class="sheet">
             <table class="previous" aria-labelledby="history">
@@ -23,7 +24,7 @@
                             </th>
                             <td class="previous-run">
                                 <a href="{% url 'saved_run' attempt.run_id %}"><span class="sr-only">Open run </span><code>{{ attempt.run_id }}</code></a>
-                                <code class="detail">{{ attempt.run.target }}</code>
+                                <code class="detail">{{ attempt.run.target|break_url }}</code>
                             </td>
                             {% include "release_checks/comparison.html" %}
                         </tr>
@@ -61,7 +62,7 @@
                             </td>
                             <td>
                                 <span class="compact" aria-hidden="true">Target</span>
-                                <code>{{ earlier.target }}</code>
+                                <code>{{ earlier.target|break_url }}</code>
                             </td>
                             <td>{% include "release_checks/run_progress.html" with progress=earlier.progress only %}</td>
                         </tr>
