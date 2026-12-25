@@ -276,13 +276,14 @@ class SavedRunTests(TestCase):
     def test_history_limits_and_ties_do_not_affect_direct_links(self):
         record(self.saved_run)
         start = now()
-        for index in range(1, 23):
+        # The highest UUID must be neither the first nor the last insert.
+        for index in (1, 22, *range(2, 22)):
             run = CheckRun.objects.create(
                 id=UUID(int=index), target=TARGET, started_at=start
             )
             record(run)
         page = self.client.get("/")
-        self.assertEqual(page.context["latest_run"], run)
+        self.assertContains(page, f'href="/runs/{UUID(int=22)}/report.json"')
         self.assertEqual(len(page.context["recent_attempts"]), 20)
         self.assertNotContains(page, self.path)
         self.assertContains(self.client.get(self.path), "1 of 2 cases recorded")
