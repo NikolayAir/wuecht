@@ -39,10 +39,6 @@ uv run --locked python manage.py check_release
 uv run --locked python manage.py runserver 127.0.0.1:8000
 ```
 
-The read-only report at <http://127.0.0.1:8000/> shows the latest run, up to
-20 attempts from earlier runs and up to 20 earlier runs without saved cases.
-The report shows how many cases Wuecht recorded and marks incomplete runs.
-
 `check_release` exits with status `0` after saving two matched cases. A
 mismatch, a check that cannot be evaluated or a command error such as
 invalid configuration or a SQLite write error gives exit status `1`.
@@ -51,6 +47,18 @@ Wuecht saves each attempt separately, so earlier attempts remain available
 if a later insert fails. A timed-out attempt keeps any HTTP status received
 before the timeout and leaves the OrbiRig verdict unknown. The local
 database defaults to the ignored `db.sqlite3` file.
+
+## Inspect a saved run
+
+Open <http://127.0.0.1:8000/> for the latest run. **History** lists up to 20 attempts from earlier runs and up to 20 earlier runs without recorded attempts. The read-only page shows runs from the web server's local database. GitHub Actions reports remain separate.
+
+Select a run ID to open its permanent address, `/runs/<uuid>/`. Bookmark the address to return to the same run after later checks. **Latest run** returns to the most recent run.
+
+For each case, compare the expected HTTP status and OrbiRig verdict with the observed values. The Wuecht result and any diagnostic appear alongside the comparison.
+
+**No attempt recorded** means the saved plan includes the case but the database has no attempt for it. A recorded attempt can have an unknown verdict. The page flags invalid plans and differences between the plan and the recorded attempts.
+
+Choose **Download JSON** to save `wuecht-<uuid>.json`. The file reflects the selected run when you download it. If Wuecht saved another attempt after you opened the page, refresh the page to see the new evidence. For the same saved data, the file matches the output of `export_run` byte for byte.
 
 ## Export a saved run
 
