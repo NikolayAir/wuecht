@@ -34,16 +34,24 @@ def download_report(request, run_id):
 def _coverage(suite, attempts):
     progress = run_progress(suite, attempts)
     planned = saved_expectations(suite)
+    rows = case_rows(suite if planned is not None else None, attempts)
     if planned is None:
-        return {**progress, "planned": None}
+        label = "Coverage unknown" if suite is None else "Invalid plan"
+        return {**progress, "planned": None, "label": label}, rows
 
-    covered = len(planned.keys() & {attempt.case for attempt in attempts})
+    missing = sum(row.attempt is None for row in rows)
+    outside = sum(row.planned is None for row in rows)
+    disagreements = sum(row.conflicting_expectations for row in rows)
+    conflict = bool(outside or disagreements)
     return {
         **progress,
+        "label": "Plan conflict" if conflict else f"Coverage {progress['status']}",
         "planned": len(planned),
-        "covered": covered,
-        "outside": len(attempts) - covered,
-    }
+        "missing": missing,
+        "outside": outside,
+        "disagreements": disagreements,
+        "conflict": conflict,
+    }, rows
 
 
 def _duplicate_case_ids(suite):
@@ -60,9 +68,8 @@ def _duplicate_case_ids(suite):
 
 def _run_context(run, attempts):
     suite = run.saved_suite
-    progress = _coverage(suite, attempts)
+    progress, rows = _coverage(suite, attempts)
     valid_suite = suite if progress["planned"] is not None else None
-    rows = case_rows(valid_suite, attempts)
     counts = Counter()
     for attempt in attempts:
         attempt.warning = result_warning(attempt)
@@ -71,8 +78,6 @@ def _run_context(run, attempts):
         "run": run,
         "suite": valid_suite,
         "rows": rows,
-        "conflict": valid_suite is not None
-        and any(row.planned is None or row.conflicting_expectations for row in rows),
         "progress": progress,
         "duplicate_ids": valid_suite is None and _duplicate_case_ids(suite),
         "counts": counts,
@@ -106,9 +111,10 @@ def results(request):
             )
             for attempt in recent_attempts:
                 attempt.warning = result_warning(attempt)
-                attempt.progress = _coverage(
+                attempt.progress, rows = _coverage(
                     attempt.run.saved_suite, list(attempt.run.attempts.all())
                 )
+                attempt.row = next(row for row in rows if row.attempt == attempt)
             has_attempts = Exists(CheckAttempt.objects.filter(run_id=OuterRef("pk")))
             recent_empty_runs = list(
                 CheckRun.objects.exclude(pk=latest_run.pk)
@@ -116,7 +122,7 @@ def results(request):
                 .order_by("-started_at", "-pk")[:RECENT_LIMIT]
             )
             for run in recent_empty_runs:
-                run.progress = _coverage(run.saved_suite, [])
+                run.progress, _ = _coverage(run.saved_suite, [])
     context = {
         "latest_run": latest_run,
         "latest_attempts": latest_attempts,

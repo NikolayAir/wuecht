@@ -10,13 +10,7 @@
             <div>
                 <div class="run-heading">
                     <h1>{% if latest_run %}Latest run{% else %}Saved run{% endif %}</h1>
-                    {% if progress.status == "complete" %}
-                        <span class="coverage">Coverage complete</span>
-                    {% elif progress.status == "unknown" %}
-                        <span class="coverage">Coverage unknown</span>
-                    {% else %}
-                        <span class="coverage incomplete">Coverage incomplete</span>
-                    {% endif %}
+                    <span class="coverage{% if progress.status == 'incomplete' %} incomplete{% endif %}">{{ progress.label }}</span>
                 </div>
                 <p class="summary">
                     {% include "release_checks/count.html" %}
@@ -57,14 +51,13 @@
                     <dd><code>{{ run.target|break_url }}</code></dd>
                 </div>
             </dl>
-            {% if conflict %}
+            {% if progress.conflict %}
                 <p class="notice"><strong>The attempts differ from the saved plan.</strong> Wuecht results reflect the expectations recorded with each attempt.</p>
             {% elif not suite %}
                 <p class="notice">
                     {% if progress.status == "unknown" %}
-                        This run has no saved plan. {% if rows %}Expectations come from the recorded attempts.{% else %}The original expectations are unknown.{% endif %}
+                        {% if rows %}This run has no saved plan. Expectations come from the recorded attempts.{% else %}No plan or attempts were saved for this run.{% endif %}
                     {% else %}
-                        <strong>Invalid saved plan.</strong>
                         {% if duplicate_ids %}Duplicate case IDs prevent a reliable count.{% else %}Wuecht cannot confirm the planned cases.{% endif %}
                     {% endif %}
                 </p>

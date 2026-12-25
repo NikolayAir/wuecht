@@ -184,7 +184,7 @@ class RunReportTests(TestCase):
             {"status": "incomplete", "expected_cases": 2, "recorded_cases": 1},
         )
         page = self.client.get("/")
-        self.assertContains(page, "Coverage incomplete")
+        self.assertContains(page, "Invalid plan")
         self.assertContains(page, "1 attempt recorded")
         self.assertContains(page, "Duplicate case IDs")
         self.assertNotContains(page, "1 of 2 cases recorded")
@@ -212,15 +212,17 @@ class RunReportTests(TestCase):
                     report["attempts"][1]["case_id"], "telemetry-contradicts"
                 )
                 page = self.client.get("/")
-                self.assertContains(page, "Coverage incomplete", count=2)
+                self.assertContains(page, "Plan conflict", count=2)
+                self.assertContains(page, "2 of 2 cases recorded", count=1)
+                self.assertContains(page, "2 attempts recorded", count=2)
                 if field == "id":
-                    self.assertContains(page, "2 of 2 cases recorded", count=1)
-                    self.assertContains(page, "1 of 2 planned cases recorded", count=2)
-                    self.assertContains(
-                        page, "2 attempts recorded (1 outside the plan)", count=2
-                    )
+                    self.assertContains(page, "2 cases planned, 1 missing", count=2)
+                    self.assertContains(page, "1 outside the plan", count=2)
+                    self.assertContains(page, "Outside the saved plan", count=1)
                 else:
-                    self.assertContains(page, "2 of 2 cases recorded", count=3)
+                    self.assertContains(
+                        page, "Plan expected HTTP 202 and FAIL.", count=1
+                    )
                 second_case[field] = previous
 
     def test_malformed_saved_suite_is_incomplete_in_json_and_html(self):
@@ -249,7 +251,7 @@ class RunReportTests(TestCase):
                 run.check_suite = plan
                 run.save(update_fields=["check_suite"])
                 page = self.client.get("/")
-                self.assertContains(page, "Coverage incomplete")
+                self.assertContains(page, "Invalid plan")
                 self.assertNotContains(page, "2 of 2 cases recorded")
                 self.assertContains(page, "2 attempts recorded")
                 report = json.loads(self._report(run.pk))

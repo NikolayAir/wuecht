@@ -20,13 +20,16 @@
                         <tr>
                             <th scope="row">
                                 <code>{{ attempt.case }}</code>
+                                {% if attempt.progress.conflict and not attempt.row.planned %}
+                                    <span class="warning">Outside the saved plan</span>
+                                {% endif %}
                                 {% include "release_checks/run_progress.html" with progress=attempt.progress only %}
                             </th>
                             <td class="previous-run">
                                 <a href="{% url 'saved_run' attempt.run_id %}"><span class="sr-only">Open run </span><code>{{ attempt.run_id }}</code></a>
                                 <code class="detail">{{ attempt.run.target|break_url }}</code>
                             </td>
-                            {% include "release_checks/comparison.html" %}
+                            {% include "release_checks/comparison.html" with row=attempt.row %}
                         </tr>
                     {% endfor %}
                 </tbody>

@@ -133,9 +133,9 @@ class SavedRunTests(TestCase):
         )
         for suite, state in (
             (None, "Coverage unknown"),
-            ({"cases": []}, "Invalid saved plan"),
-            (["invalid"], "Invalid saved plan"),
-            (PLAN, "Outside the saved plan"),
+            ({"cases": []}, "Invalid plan"),
+            (["invalid"], "Invalid plan"),
+            (PLAN, "Plan conflict"),
         ):
             with self.subTest(state=state, suite=suite):
                 self.saved_run.check_suite = suite
@@ -148,9 +148,7 @@ class SavedRunTests(TestCase):
                 if suite == {"cases": []}:
                     self.assertContains(page, "2 attempts recorded")
                     self.assertNotContains(page, "2 of 0")
-                self.assertContains(
-                    page, "Coverage incomplete", count=int(suite is not None)
-                )
+                self.assertNotContains(page, "Coverage complete")
                 self.assertContains(
                     page, "No attempt recorded", count=int(suite == PLAN)
                 )
@@ -165,8 +163,11 @@ class SavedRunTests(TestCase):
         record(self.saved_run, "extra")
         for path in (self.path, "/"):
             page = self.client.get(path)
-            self.assertContains(page, "1 of 2 planned cases recorded")
-            self.assertContains(page, "2 attempts recorded (1 outside the plan)")
+            self.assertContains(page, "Plan conflict")
+            self.assertContains(page, "2 cases planned, 1 missing")
+            self.assertContains(page, "2 attempts recorded")
+            self.assertContains(page, "1 outside the plan")
+            self.assertContains(page, "Outside the saved plan")
             self.assertContains(page, "No attempt recorded", count=1)
             self.assertNotContains(page, "2 of 2")
         self.assertEqual(
@@ -183,6 +184,7 @@ class SavedRunTests(TestCase):
         history = table_body(self.client.get("/"), "previous")
         self.assertNotIn("2 of 2", history)
         self.assertEqual(history.count("2 attempts recorded"), 2)
+        self.assertEqual(history.count("Invalid plan"), 2)
 
     def test_empty_legacy_run_has_one_plan_notice_without_a_ratio(self):
         self.saved_run.check_suite = None
@@ -190,7 +192,7 @@ class SavedRunTests(TestCase):
         page = self.client.get(self.path)
         self.assertContains(page, "Coverage unknown")
         self.assertContains(page, "0 attempts recorded")
-        self.assertContains(page, "This run has no saved plan")
+        self.assertContains(page, "No plan or attempts were saved for this run.")
         self.assertContains(page, '<p class="notice">', count=1)
         self.assertNotContains(page, "0 of")
 
@@ -201,8 +203,9 @@ class SavedRunTests(TestCase):
         self.saved_run.save(update_fields=["check_suite"])
         page = self.client.get(self.path)
         self.assertContains(page, "2 attempts recorded")
-        self.assertContains(page, "Coverage incomplete")
-        self.assertContains(page, "1 of 1 planned case recorded")
+        self.assertContains(page, "Plan conflict")
+        self.assertContains(page, "1 case planned")
+        self.assertNotContains(page, "1 of 1")
         self.assertContains(page, "1 outside the plan")
         self.assertNotContains(page, "2 of 1")
         self.assertContains(page, "Outside the saved plan")
@@ -312,8 +315,9 @@ class SavedRunTests(TestCase):
             failure_reason="Unexpected OrbiRig verdict.",
         )
         page = self.client.get(self.path)
-        self.assertContains(page, "2 of 2 cases recorded")
-        self.assertContains(page, "Coverage incomplete")
+        self.assertNotContains(page, "2 of 2")
+        self.assertContains(page, "Plan conflict")
+        self.assertContains(page, "1 case with different expectations")
         self.assertContains(page, "The attempts differ from the saved plan")
         self.assertContains(page, "Plan expected HTTP 202 and PASS.")
         self.assertContains(page, "1 matched")
@@ -321,6 +325,41 @@ class SavedRunTests(TestCase):
         self.assertContains(page, "HTTP 200", count=4)
         self.assertContains(page, "Mismatch")
         self.assertContains(page, "Unexpected OrbiRig verdict.")
+
+    def test_plan_and_result_conflicts_are_independent_in_each_view(self):
+        record(self.saved_run, expected_status=200, observed_status=200)
+        record(self.saved_run, "extra", observed_verdict=None)
+        for path in ("/", self.path):
+            page = self.client.get(path)
+            self.assertContains(page, "Plan conflict")
+            self.assertNotContains(page, "2 of 2")
+            self.assertContains(
+                page,
+                '<p class="summary"><span>2 attempts recorded</span>'
+                "<span>2 cases planned, 1 missing</span>"
+                "<span>1 outside the plan</span>"
+                "<span>1 case with different expectations</span>"
+                "<span>1 matched</span><span>1 inconsistent result</span></p>",
+                html=True,
+            )
+            self.assertContains(page, "No attempt recorded", count=1)
+        CheckRun.objects.create(target=TARGET)
+        history = table_body(self.client.get("/"), "previous")
+        self.assertEqual(history.count("Plan conflict"), 2)
+        self.assertNotIn("2 of 2", history)
+        extra, planned, _ = history.split("</tr>")
+        self.assertIn("Outside the saved plan", extra)
+        self.assertIn("Recorded result: match", extra)
+        self.assertIn("Inconsistent result", extra)
+        self.assertNotIn("Plan expected", extra)
+        self.assertIn("Plan expected HTTP 202 and PASS.", planned)
+        self.assertIn("Matched", planned)
+        self.assertNotIn("Inconsistent result", planned)
+        report = self.client.get(self.download).json()
+        self.assertEqual(report["completion"]["status"], "incomplete")
+        self.assertEqual(report["check_suite"], PLAN)
+        self.assertEqual(report["attempts"][1]["result"], "match")
+        self.assertIsNone(report["attempts"][1]["observed"]["verdict"])
 
     def test_inconsistent_matches_keep_the_saved_evidence_in_all_views(self):
         record(self.saved_run)

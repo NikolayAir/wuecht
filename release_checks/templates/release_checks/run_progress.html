@@ -1,8 +1,6 @@
 <div class="progress">
-    {% if progress.status == "unknown" %}
-        <strong>Coverage unknown</strong>
-    {% elif progress.status == "incomplete" %}
-        <strong class="warning">Coverage incomplete</strong>
+    {% if progress.status != "complete" %}
+        <strong{% if progress.status == "incomplete" %} class="warning"{% endif %}>{{ progress.label }}</strong>
     {% endif %}
     {% include "release_checks/count.html" %}
 </div>
