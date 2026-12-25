@@ -54,11 +54,13 @@ Open <http://127.0.0.1:8000/> for the latest run. **History** lists up to 20 att
 
 Select a run ID to open its permanent address, `/runs/<uuid>/`. Bookmark the address to return to the same run after later checks. **Latest run** returns to the most recent run.
 
-For each case, compare the expected HTTP status and OrbiRig verdict with the observed values. The Wuecht result and any diagnostic appear alongside the comparison.
+For each case, compare the expected HTTP status and OrbiRig verdict with the observed values. The page highlights differences on a mismatch. Durations such as `194 ms`, `1.25 s` and `60 s` retain millisecond precision.
 
-**No attempt recorded** means the saved plan includes the case but the database has no attempt for it. A recorded attempt can have an unknown verdict. The page flags invalid plans and differences between the plan and the recorded attempts.
+**Coverage complete** means the recorded case IDs and expectations match the saved plan. A complete run can include mismatches or timeouts. **No attempt recorded** marks a missing planned case. Extra attempts appear separately in the count. If the plan is missing or invalid, the page shows the number of attempts without a coverage ratio.
 
-Choose **Download JSON** to save `wuecht-<uuid>.json`. The file reflects the selected run when you download it. If Wuecht saved another attempt after you opened the page, refresh the page to see the new evidence. For the same saved data, the file matches the output of `export_run` byte for byte.
+**Inconsistent result** flags a conflict within an attempt, such as a recorded match with no observed verdict. The summary counts these results separately. The row retains the recorded result and any diagnostic. A separate warning identifies expectations that differ from the saved plan.
+
+Choose **Download JSON** to save `wuecht-<uuid>.json`. The file reflects the selected run when you download it. If Wuecht saved another attempt after you opened the page, refresh the page to see the new evidence. For the same saved state, the download matches the standard UTF-8 output of `export_run` byte for byte.
 
 ## Export a saved run
 
@@ -72,10 +74,9 @@ uv run --locked python manage.py export_run 00000000-0000-0000-0000-000000000001
 
 The JSON report records the target URL, start time, check suite and
 planned cases, and the expected and observed values for each attempt.
-It preserves elapsed time and failure reasons. A run is complete when the
-recorded attempts match the saved plan's case IDs and expectations. A
-complete run can contain mismatches or timeouts. Runs saved before suite
-snapshots keep their recorded expectations and report unknown completion.
+It preserves the recorded results, elapsed times in milliseconds and
+failure reasons. Runs saved before suite snapshots keep their recorded
+expectations and report unknown completion.
 
 The report schema and check suite have separate versions.
 `WUECHT_REVISION` can record the full commit SHA of Wuecht at run time.
