@@ -132,7 +132,7 @@ class ReleaseCheckTests(TestCase):
         self.assertContains(page, FIXTURE_TARGET)
         self.assertContains(page, " UTC")
         self.assertContains(page, "2 of 2 cases recorded", count=1)
-        self.assertNotContains(page, "Incomplete run")
+        self.assertNotContains(page, "Coverage incomplete")
         for label in ("Expected", "Observed"):
             self._assert_values(page, label, 200, "PASS")
             self._assert_values(page, label, 200, "FAIL")
@@ -403,7 +403,7 @@ class ReleaseCheckTests(TestCase):
             [("telemetry-agrees", "PASS", "match")],
         )
         page = self.client.get("/")
-        self.assertContains(page, "Incomplete run", count=1)
+        self.assertContains(page, "Coverage incomplete", count=1)
         self.assertContains(page, "1 of 2 cases recorded", count=1)
         self.assertContains(page, "telemetry-contradicts", count=1)
         self._assert_values(page, "Expected", 200, "FAIL")
@@ -417,7 +417,7 @@ class ReleaseCheckTests(TestCase):
         )
         page = self.client.get("/")
         self.assertContains(page, "2 of 2 cases recorded", count=1)
-        self.assertContains(page, "Incomplete run", count=1)
+        self.assertContains(page, "Coverage incomplete", count=1)
         self.assertContains(page, "1 of 2 cases recorded", count=1)
         self.assertEqual(
             [attempt.run_id for attempt in page.context["recent_attempts"]],
@@ -476,7 +476,7 @@ class ReleaseCheckTests(TestCase):
         self.assertContains(page, f'href="/runs/{interrupted.pk}/"', count=1)
         self.assertContains(page, f"<code>{interrupted.pk}</code>", count=1)
         self.assertContains(page, "0 of 2 cases recorded", count=1)
-        self.assertContains(page, "Incomplete run", count=1)
+        self.assertContains(page, "Coverage incomplete", count=1)
         self.assertEqual(list(page.context["recent_empty_runs"]), [interrupted])
 
     def test_only_twenty_earlier_runs_without_attempts_are_displayed(self):

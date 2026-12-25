@@ -156,7 +156,7 @@ thead th { background: var(--tint); padding-block: .7rem; }
 .cases thead th, tbody tr > * { border-top: 1px solid var(--line); }
 tbody th { font-weight: 600; }
 tbody th code { font-weight: inherit; }
-td span, .detail, .progress strong { display: block; }
+td span, .detail, .progress strong, .progress span { display: block; }
 .detail, .progress { font-size: .875rem; font-weight: 400; }
 .detail { margin-top: .2rem; }
 .checked, .duration { font-variant-numeric: tabular-nums; }

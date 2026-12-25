@@ -31,9 +31,37 @@ def download_report(request, run_id):
     )
 
 
+def _coverage(suite, attempts):
+    progress = run_progress(suite, attempts)
+    planned = saved_expectations(suite)
+    if planned is None:
+        return {**progress, "planned": None}
+
+    covered = len(planned.keys() & {attempt.case for attempt in attempts})
+    return {
+        **progress,
+        "planned": len(planned),
+        "covered": covered,
+        "outside": len(attempts) - covered,
+    }
+
+
+def _duplicate_case_ids(suite):
+    cases = suite.get("cases") if isinstance(suite, dict) else None
+    if not isinstance(cases, list):
+        return False
+    ids = [
+        case["id"]
+        for case in cases
+        if isinstance(case, dict) and isinstance(case.get("id"), str) and case["id"]
+    ]
+    return len(ids) != len(set(ids))
+
+
 def _run_context(run, attempts):
     suite = run.saved_suite
-    valid_suite = suite if saved_expectations(suite) is not None else None
+    progress = _coverage(suite, attempts)
+    valid_suite = suite if progress["planned"] is not None else None
     rows = case_rows(valid_suite, attempts)
     counts = Counter()
     for attempt in attempts:
@@ -45,7 +73,8 @@ def _run_context(run, attempts):
         "rows": rows,
         "conflict": valid_suite is not None
         and any(row.planned is None or row.conflicting_expectations for row in rows),
-        "progress": run_progress(suite, attempts),
+        "progress": progress,
+        "duplicate_ids": valid_suite is None and _duplicate_case_ids(suite),
         "counts": counts,
         "schema_version": REPORT_SCHEMA_VERSION,
     }
@@ -77,7 +106,7 @@ def results(request):
             )
             for attempt in recent_attempts:
                 attempt.warning = result_warning(attempt)
-                attempt.progress = run_progress(
+                attempt.progress = _coverage(
                     attempt.run.saved_suite, list(attempt.run.attempts.all())
                 )
             has_attempts = Exists(CheckAttempt.objects.filter(run_id=OuterRef("pk")))
@@ -87,7 +116,7 @@ def results(request):
                 .order_by("-started_at", "-pk")[:RECENT_LIMIT]
             )
             for run in recent_empty_runs:
-                run.progress = run_progress(run.saved_suite, [])
+                run.progress = _coverage(run.saved_suite, [])
     context = {
         "latest_run": latest_run,
         "latest_attempts": latest_attempts,

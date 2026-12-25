@@ -1,5 +1,6 @@
-{% if progress.expected_cases is None or progress.recorded_cases > progress.expected_cases %}
-    <span>{{ progress.recorded_cases }} case{{ progress.recorded_cases|pluralize }} recorded</span>
-{% else %}
-    <span>{{ progress.recorded_cases }} of {{ progress.expected_cases }} case{{ progress.expected_cases|pluralize }} recorded</span>
+{% if progress.planned %}
+    <span>{{ progress.covered }} of {{ progress.planned }} {% if progress.outside %}planned {% endif %}case{{ progress.planned|pluralize }} recorded</span>
+{% endif %}
+{% if not progress.planned or progress.outside %}
+    <span>{{ progress.recorded_cases }} attempt{{ progress.recorded_cases|pluralize }} recorded{% if progress.outside %} ({{ progress.outside }} outside the plan){% endif %}</span>
 {% endif %}

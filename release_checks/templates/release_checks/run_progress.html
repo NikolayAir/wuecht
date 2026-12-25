@@ -1,8 +1,8 @@
 <div class="progress">
     {% if progress.status == "unknown" %}
-        <strong>Expected cases unknown</strong>
+        <strong>Coverage unknown</strong>
     {% elif progress.status == "incomplete" %}
-        <strong class="warning">Incomplete run</strong>
+        <strong class="warning">Coverage incomplete</strong>
     {% endif %}
     {% include "release_checks/count.html" %}
 </div>

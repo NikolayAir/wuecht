@@ -9,11 +9,11 @@
                 <div class="run-heading">
                     <h1>{% if latest_run %}Latest run{% else %}Saved run{% endif %}</h1>
                     {% if progress.status == "complete" %}
-                        <span class="coverage">Complete</span>
+                        <span class="coverage">Coverage complete</span>
                     {% elif progress.status == "unknown" %}
-                        <span class="coverage">Completion unknown</span>
+                        <span class="coverage">Coverage unknown</span>
                     {% else %}
-                        <span class="coverage incomplete">Incomplete run</span>
+                        <span class="coverage incomplete">Coverage incomplete</span>
                     {% endif %}
                 </div>
                 <p class="summary">
@@ -60,9 +60,10 @@
             {% elif not suite %}
                 <p class="notice">
                     {% if progress.status == "unknown" %}
-                        <strong>Expected cases unknown.</strong> This run has no saved plan. Only recorded attempts are available.
+                        This run has no saved plan. {% if rows %}Expectations come from the recorded attempts.{% else %}The original expectations are unknown.{% endif %}
                     {% else %}
-                        <strong>Invalid saved plan.</strong> Wuecht cannot confirm coverage. Recorded attempts retain their own expectations.
+                        <strong>Invalid saved plan.</strong>
+                        {% if duplicate_ids %}Duplicate case IDs prevent a reliable count.{% else %}Wuecht cannot confirm the planned cases.{% endif %}
                     {% endif %}
                 </p>
             {% endif %}
@@ -95,8 +96,8 @@
                         {% endfor %}
                     </tbody>
                 </table>
-            {% else %}
-                <p class="notice">No attempts recorded.</p>
+            {% elif suite %}
+                <p class="notice">The saved plan contains no cases.</p>
             {% endif %}
             <dl class="provenance">
                 <div>

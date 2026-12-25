@@ -132,7 +132,7 @@ class SavedRunTests(TestCase):
             failure_reason="No verdict.",
         )
         for suite, state in (
-            (None, "Completion unknown"),
+            (None, "Coverage unknown"),
             ({"cases": []}, "Invalid saved plan"),
             (["invalid"], "Invalid saved plan"),
             (PLAN, "Outside the saved plan"),
@@ -146,10 +146,10 @@ class SavedRunTests(TestCase):
                 self.assertContains(page, "Verdict unknown")
                 self.assertContains(page, "<code>other</code>")
                 if suite == {"cases": []}:
-                    self.assertContains(page, "2 cases recorded")
+                    self.assertContains(page, "2 attempts recorded")
                     self.assertNotContains(page, "2 of 0")
                 self.assertContains(
-                    page, "Incomplete run", count=int(suite is not None)
+                    page, "Coverage incomplete", count=int(suite is not None)
                 )
                 self.assertContains(
                     page, "No attempt recorded", count=int(suite == PLAN)
@@ -160,14 +160,50 @@ class SavedRunTests(TestCase):
                     self.client.get(self.download).content, output.getvalue().encode()
                 )
 
+    def test_coverage_counts_distinct_planned_ids_and_retains_all_attempts(self):
+        record(self.saved_run)
+        record(self.saved_run, "extra")
+        for path in (self.path, "/"):
+            page = self.client.get(path)
+            self.assertContains(page, "1 of 2 planned cases recorded")
+            self.assertContains(page, "2 attempts recorded (1 outside the plan)")
+            self.assertContains(page, "No attempt recorded", count=1)
+            self.assertNotContains(page, "2 of 2")
+        self.assertEqual(
+            self.client.get(self.download).json()["completion"],
+            {"status": "incomplete", "expected_cases": 2, "recorded_cases": 2},
+        )
+        self.saved_run.check_suite["cases"][1]["id"] = "one"
+        self.saved_run.save()
+        page = self.client.get(self.path)
+        self.assertContains(page, "Duplicate case IDs")
+        self.assertNotContains(page, "2 of 2")
+        self.assertContains(page, "2 attempts recorded")
+        CheckRun.objects.create(target=TARGET)
+        history = table_body(self.client.get("/"), "previous")
+        self.assertNotIn("2 of 2", history)
+        self.assertEqual(history.count("2 attempts recorded"), 2)
+
+    def test_empty_legacy_run_has_one_plan_notice_without_a_ratio(self):
+        self.saved_run.check_suite = None
+        self.saved_run.save()
+        page = self.client.get(self.path)
+        self.assertContains(page, "Coverage unknown")
+        self.assertContains(page, "0 attempts recorded")
+        self.assertContains(page, "This run has no saved plan")
+        self.assertContains(page, '<p class="notice">', count=1)
+        self.assertNotContains(page, "0 of")
+
     def test_extra_attempt_is_visible_without_an_impossible_coverage_ratio(self):
         record(self.saved_run)
         record(self.saved_run, "extra")
         self.saved_run.check_suite["cases"].pop()
         self.saved_run.save(update_fields=["check_suite"])
         page = self.client.get(self.path)
-        self.assertContains(page, "2 cases recorded")
-        self.assertContains(page, "Incomplete run")
+        self.assertContains(page, "2 attempts recorded")
+        self.assertContains(page, "Coverage incomplete")
+        self.assertContains(page, "1 of 1 planned case recorded")
+        self.assertContains(page, "1 outside the plan")
         self.assertNotContains(page, "2 of 1")
         self.assertContains(page, "Outside the saved plan")
         self.assertContains(page, "<code>extra</code>")
@@ -227,9 +263,11 @@ class SavedRunTests(TestCase):
         )
         page = self.client.get(self.path)
         self.assertContains(page, "2 of 2 cases recorded")
-        self.assertContains(page, "Incomplete run")
+        self.assertContains(page, "Coverage incomplete")
         self.assertContains(page, "The attempts differ from the saved plan")
         self.assertContains(page, "Plan expected HTTP 202 and PASS.")
+        self.assertContains(page, "1 matched")
+        self.assertNotContains(page, "Inconsistent result")
         self.assertContains(page, "HTTP 200", count=4)
         self.assertContains(page, "Mismatch")
         self.assertContains(page, "Unexpected OrbiRig verdict.")
@@ -336,7 +374,9 @@ class SavedRunTests(TestCase):
                 attempt.failure_reason = f"Diagnostic for {result}"
                 attempt.save()
                 page = self.client.get(self.path)
-                self.assertContains(page, '<span class="coverage">Complete</span>')
+                self.assertContains(
+                    page, '<span class="coverage">Coverage complete</span>'
+                )
                 self.assertContains(page, "1 matched")
                 self.assertContains(page, f'data-result="{result}">{label}</strong>')
                 self.assertContains(

@@ -97,7 +97,7 @@ class RunReportTests(TestCase):
             )
         report = json.loads(self._report(CheckRun.objects.get().pk))
         self.assertEqual(report["completion"]["status"], "complete")
-        self.assertNotContains(self.client.get("/"), "Incomplete run")
+        self.assertNotContains(self.client.get("/"), "Coverage incomplete")
         timed_out, mismatch = report["attempts"]
         self.assertEqual(timed_out["result"], "timeout")
         self.assertEqual(timed_out["observed"], {"http_status": 200, "verdict": None})
@@ -153,8 +153,8 @@ class RunReportTests(TestCase):
             report["attempts"][0]["expected"], {"http_status": 202, "verdict": "FAIL"}
         )
         page = self.client.get("/")
-        self.assertContains(page, "Expected cases unknown")
-        self.assertContains(page, "1 case recorded")
+        self.assertContains(page, "This run has no saved plan")
+        self.assertContains(page, "1 attempt recorded")
         self.assertNotContains(page, "1 of 2 cases recorded")
 
     def test_duplicate_suite_ids_are_rejected_before_creating_a_run(self):
@@ -184,8 +184,10 @@ class RunReportTests(TestCase):
             {"status": "incomplete", "expected_cases": 2, "recorded_cases": 1},
         )
         page = self.client.get("/")
-        self.assertContains(page, "Incomplete run")
-        self.assertContains(page, "1 of 2 cases recorded")
+        self.assertContains(page, "Coverage incomplete")
+        self.assertContains(page, "1 attempt recorded")
+        self.assertContains(page, "Duplicate case IDs")
+        self.assertNotContains(page, "1 of 2 cases recorded")
 
     def test_history_does_not_show_contradictory_evidence_as_complete(self):
         self._run_checks(OBSERVED_PASS, OBSERVED_FAIL)
@@ -210,8 +212,15 @@ class RunReportTests(TestCase):
                     report["attempts"][1]["case_id"], "telemetry-contradicts"
                 )
                 page = self.client.get("/")
-                self.assertContains(page, "Incomplete run", count=2)
-                self.assertContains(page, "2 of 2 cases recorded", count=3)
+                self.assertContains(page, "Coverage incomplete", count=2)
+                if field == "id":
+                    self.assertContains(page, "2 of 2 cases recorded", count=1)
+                    self.assertContains(page, "1 of 2 planned cases recorded", count=2)
+                    self.assertContains(
+                        page, "2 attempts recorded (1 outside the plan)", count=2
+                    )
+                else:
+                    self.assertContains(page, "2 of 2 cases recorded", count=3)
                 second_case[field] = previous
 
     def test_malformed_saved_suite_is_incomplete_in_json_and_html(self):
@@ -240,8 +249,9 @@ class RunReportTests(TestCase):
                 run.check_suite = plan
                 run.save(update_fields=["check_suite"])
                 page = self.client.get("/")
-                self.assertContains(page, "Incomplete run")
-                self.assertContains(page, "2 of 2 cases recorded")
+                self.assertContains(page, "Coverage incomplete")
+                self.assertNotContains(page, "2 of 2 cases recorded")
+                self.assertContains(page, "2 attempts recorded")
                 report = json.loads(self._report(run.pk))
                 self.assertEqual(
                     report["completion"],
