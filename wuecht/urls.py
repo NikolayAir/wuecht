@@ -1,5 +1,10 @@
 from django.urls import path
 
-from release_checks.views import results
+from release_checks import views
 
-urlpatterns = [path("", results, name="results")]
+urlpatterns = [
+    path("", views.results, name="results"),
+    path(
+        "runs/<uuid:run_id>/report.json", views.download_report, name="download_report"
+    ),
+]

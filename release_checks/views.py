@@ -1,12 +1,31 @@
 from django.db import transaction
 from django.db.models import Exists, OuterRef
-from django.shortcuts import render
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, render
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
 from .models import CheckAttempt, CheckRun
-from .reports import run_progress
+from .reports import run_progress, serialise_run
 
 RECENT_LIMIT = 20
+
+
+@transaction.atomic
+def _saved_run(run_id):
+    run = get_object_or_404(CheckRun, pk=run_id)
+    return run, list(run.attempts.order_by("pk"))
+
+
+@require_safe
+@never_cache
+def download_report(request, run_id):
+    run, attempts = _saved_run(run_id)
+    return HttpResponse(
+        serialise_run(run, attempts),
+        content_type="application/json",
+        headers={"Content-Disposition": f'attachment; filename="wuecht-{run.pk}.json"'},
+    )
 
 
 @require_safe

@@ -72,4 +72,4 @@ def serialise_run(run: CheckRun, attempts: list[CheckAttempt]) -> str:
         "completion": run_progress(suite, attempts),
         "attempts": [_attempt_payload(attempt) for attempt in attempts],
     }
-    return json.dumps(payload, indent=2, sort_keys=True, allow_nan=False)
+    return json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n"
