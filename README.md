@@ -56,9 +56,11 @@ Select a run ID to open its permanent address, `/runs/<uuid>/`. Bookmark the add
 
 For each case, compare the expected HTTP status and OrbiRig verdict with the observed values. The page highlights differences on a mismatch. Durations such as `194 ms`, `1.25 s` and `60 s` retain millisecond precision.
 
-**Coverage complete** means the recorded case IDs and expectations match the saved plan. A complete run can include mismatches or timeouts. **No attempt recorded** marks a missing planned case. Extra attempts appear separately in the count. If the plan is missing or invalid, the page shows the number of attempts without a coverage ratio.
+**Coverage complete** means the recorded case IDs and expectations match the saved plan. A complete run can include mismatches or timeouts. **Coverage incomplete** indicates missing cases. Each missing case shows **No attempt recorded**.
 
-**Inconsistent result** flags a conflict within an attempt, such as a recorded match with no observed verdict. The summary counts these results separately. The row retains the recorded result and any diagnostic. A separate warning identifies expectations that differ from the saved plan.
+**Plan conflict** identifies attempts outside the plan or expectations that differ from the plan. The summary counts recorded attempts and lists missing cases, extra attempts and differences in expectations separately. The page also shows the attempt count without a ratio when the plan is invalid (**Invalid plan**) or absent (**Coverage unknown**).
+
+**Inconsistent result** flags a conflict within an attempt, such as a recorded match with no observed verdict. The summary excludes inconsistent results from the match count. The row and JSON report retain the recorded result and any diagnostic.
 
 Choose **Download JSON** to save `wuecht-<uuid>.json`. The file reflects the selected run when you download it. If Wuecht saved another attempt after you opened the page, refresh the page to see the new evidence. For the same saved state, the download matches the standard UTF-8 output of `export_run` byte for byte.
 
