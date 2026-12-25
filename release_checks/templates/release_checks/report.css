@@ -65,11 +65,12 @@ nav svg, main svg {
 .brand svg { color: #70e1c4; }
 .product { border-left: 1px solid #536775; margin-left: .5rem; padding-left: 1.05rem; color: #d6e5ec; }
 nav { margin-left: auto; font-size: .9375rem; flex-wrap: wrap; }
-nav button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
-nav a, nav button { min-height: 2.5rem; padding: .45rem .7rem; border-radius: .4rem; }
+nav button { justify-content: center; min-width: 44px; font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+nav a, nav button { min-height: max(44px, 2.5rem); padding: .45rem .7rem; border-radius: .4rem; }
 nav a:hover, nav button:hover, nav:has(:popover-open) button { background: #2b4353; }
 #display {
-    inset: 4rem max(3%, 50% - 39rem) auto auto;
+    position: absolute;
+    inset: var(--header-height) max(3%, 50% - 39rem) auto auto;
     margin: 0;
     padding: 1rem;
     background: var(--paper);
@@ -78,10 +79,11 @@ nav a:hover, nav button:hover, nav:has(:popover-open) button { background: #2b43
     border-radius: .6rem;
     box-shadow: 0 6px 24px #08161e36;
     max-width: 94%;
-    max-height: calc(100% - 5rem);
+    max-height: none;
 }
 #display label { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem 1rem; }
 #display label + label { margin-top: .75rem; }
+nav button, #display select { scroll-margin-block: .5rem; }
 #display select {
     font: inherit;
     background: var(--tint);

@@ -55,6 +55,10 @@
         const panel = document.getElementById("display");
         if ("showPopover" in panel) {
             const toggle = document.querySelector("[popovertarget]");
+            const header = toggle.closest("header");
+            new ResizeObserver(() => {
+                panel.style.setProperty("--header-height", header.getBoundingClientRect().height + "px");
+            }).observe(header);
             toggle.hidden = panel.hidden = false;
             const root = document.documentElement;
             for (const select of panel.querySelectorAll("select")) {
@@ -77,9 +81,23 @@
                     } catch { /* Keep the choice on the current page. */ }
                 });
             }
-            panel.addEventListener("focusout", event => {
-                if (event.relatedTarget && !panel.contains(event.relatedTarget)) panel.hidePopover();
+            panel.addEventListener("keydown", event => {
+                if (event.key === "Tab" && event.shiftKey && event.target === panel.querySelector("select")) {
+                    event.preventDefault();
+                    panel.hidePopover();
+                    toggle.focus();
+                }
             });
+            toggle.closest("nav").addEventListener("focusin", event => {
+                event.target.scrollIntoView({block: "nearest"});
+            });
+            function closeOnExit(event) {
+                if (event.relatedTarget !== toggle && !panel.contains(event.relatedTarget)) {
+                    panel.hidePopover();
+                }
+            }
+            toggle.addEventListener("focusout", closeOnExit);
+            panel.addEventListener("focusout", closeOnExit);
         }
     </script>
     <main class="wrap" id="main" tabindex="-1">
