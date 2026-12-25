@@ -1,8 +1,15 @@
 import json
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import cast
 
-from .models import CheckAttempt, CheckRun, CheckSuiteSnapshot, ExpectedValues
+from .models import (
+    CheckAttempt,
+    CheckRun,
+    CheckSuiteSnapshot,
+    ExpectedCase,
+    ExpectedValues,
+)
 from .report_contract import REPORT_SCHEMA_VERSION, saved_expectations
 
 
@@ -12,6 +19,31 @@ def _utc(value: datetime) -> str:
 
 def _expected_values(attempt: CheckAttempt) -> ExpectedValues:
     return {"http_status": attempt.expected_status, "verdict": attempt.expected_verdict}
+
+
+@dataclass(frozen=True)
+class CaseRow:
+    planned: ExpectedCase | None
+    attempt: CheckAttempt | None
+
+    @property
+    def conflicting_expectations(self) -> bool:
+        return (
+            self.planned is not None
+            and self.attempt is not None
+            and self.planned["expected"] != _expected_values(self.attempt)
+        )
+
+
+def case_rows(
+    suite: CheckSuiteSnapshot | None, attempts: list[CheckAttempt]
+) -> list[CaseRow]:
+    # Keep unmatched attempts visible, including every attempt without a valid plan.
+    remaining = {attempt.case: attempt for attempt in attempts}
+    cases = suite["cases"] if suite is not None else []
+    rows = [CaseRow(case, remaining.pop(case["id"], None)) for case in cases]
+    rows.extend(CaseRow(None, attempt) for attempt in remaining.values())
+    return rows
 
 
 def _attempt_payload(attempt: CheckAttempt) -> dict[str, object]:

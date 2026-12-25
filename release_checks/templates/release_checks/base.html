@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en-GB">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{% block title %}Release checks{% endblock %} · Wuecht</title>
+    <style>{% include "release_checks/report.css" %}</style>
+</head>
+<body>
+    <a class="skip" href="#main">Skip to results</a>
+    <header class="masthead">
+        <div class="wrap bar">
+            <a class="brand" href="{% url 'results' %}">
+                <svg viewBox="0 0 32 36" width="32" height="36" aria-hidden="true">
+                    <path fill="currentColor" d="M16 1 30 6v10c0 9-6 15-14 19C8 31 2 25 2 16V6Z"/>
+                    <path fill="none" stroke="#122839" stroke-width="3.3" stroke-linejoin="round" stroke-linecap="round" d="m8 12 4 11 4-8 4 8 5-14"/>
+                </svg>
+                Wuecht
+            </a>
+            <span class="product">OrbiRig release checks</span>
+            <nav aria-label="Run navigation">
+                {% if not latest_run %}
+                    <a href="{% url 'results' %}">Latest run</a>
+                {% endif %}
+                {% if run %}
+                    <a href="{% url 'results' %}#history">
+                        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 2 8M12 7v5l3 2"/></svg>
+                        History
+                    </a>
+                {% endif %}
+            </nav>
+        </div>
+    </header>
+    <main class="wrap" id="main" tabindex="-1">
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>

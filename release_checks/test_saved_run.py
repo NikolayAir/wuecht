@@ -1,0 +1,267 @@
+from copy import deepcopy
+from io import StringIO
+from unittest.mock import patch
+from uuid import UUID, uuid4
+
+from django.core.management import call_command
+from django.test import TestCase
+from django.utils.timezone import now
+
+from .models import CheckAttempt, CheckRun
+
+TARGET = "https://orbirig.example.test/api/verify/observation"
+PLAN = {
+    "id": "archived-suite",
+    "version": 7,
+    "cases": [
+        {
+            "id": "one",
+            "telemetry_mode": "SAFE",
+            "expected": {"http_status": 202, "verdict": "PASS"},
+        },
+        {
+            "id": "two",
+            "telemetry_mode": "NOMINAL",
+            "expected": {"http_status": 200, "verdict": "FAIL"},
+        },
+    ],
+}
+
+
+def record(run, case="one", **changes):
+    values = {
+        "started_at": now(),
+        "expected_status": 202,
+        "expected_verdict": "PASS",
+        "observed_status": 202,
+        "observed_verdict": "PASS",
+        "result": "match",
+        "elapsed_ms": 0,
+    }
+    return CheckAttempt.objects.create(run=run, case=case, **(values | changes))
+
+
+class SavedRunTests(TestCase):
+    def setUp(self):
+        self.run = CheckRun.objects.create(
+            target=TARGET,
+            check_suite=deepcopy(PLAN),
+            wuecht_revision="a" * 40,
+            supplied_release_label="Release candidate 3",
+        )
+        self.path = f"/runs/{self.run.pk}/"
+        self.download = self.path + "report.json"
+
+    def test_run_selection_survives_later_runs_and_changed_active_cases(self):
+        record(self.run)
+        original = self.client.get(self.path)
+        self.assertContains(original, "1 of 2 cases recorded")
+        self.assertContains(original, "No attempt recorded", count=1)
+        self.assertContains(original, "NOMINAL")
+        self.assertContains(original, "Verdict FAIL")
+        self.assertContains(original, "HTTP 202", count=2)
+        self.assertContains(original, "0 ms")
+        self.assertContains(original, 'href="/">Latest run</a>')
+        self.assertContains(original, f'href="{self.download}"')
+        self.assertContains(original, "archived-suite")
+        self.assertContains(original, "v7")
+        self.assertContains(original, "a" * 40)
+        self.assertContains(original, "Release candidate 3")
+        self.assertContains(
+            original, "<dt>Verified target revision</dt><dd>Unknown</dd>", html=True
+        )
+        self.assertContains(original, TARGET)
+
+        later = CheckRun.objects.create(target="https://later.example.test")
+        home = self.client.get("/")
+        self.assertContains(home, f'href="/runs/{later.pk}/report.json"')
+        self.assertContains(home, f'href="{self.path}"')
+        with patch("release_checks.orbirig.CASES", ()):
+            again = self.client.get(self.path)
+            self.assertEqual(again.content, original.content)
+            self.assertNotContains(again, str(later.pk))
+            report = self.client.get(self.download).json()
+        self.assertEqual(report["run_id"], str(self.run.pk))
+        self.assertEqual(report["check_suite"], PLAN)
+        self.assertEqual([a["case_id"] for a in report["attempts"]], ["one"])
+        self.assertIsNone(report["target"]["verified_revision"])
+
+    def test_download_can_include_attempts_saved_after_the_page_opened(self):
+        before = self.client.get(self.path)
+        self.assertContains(before, "0 of 2 cases recorded")
+        self.assertContains(before, "No attempt recorded", count=2)
+        record(
+            self.run,
+            "two",
+            expected_status=200,
+            expected_verdict="FAIL",
+            observed_status=200,
+            observed_verdict="FAIL",
+        )
+        report = self.client.get(self.download).json()
+        self.assertEqual(report["completion"]["recorded_cases"], 1)
+        self.assertEqual(report["attempts"][0]["case_id"], "two")
+        record(self.run)
+        after = self.client.get(self.path)
+        self.assertContains(after, "2 matched")
+        self.assertNotContains(after, "No attempt recorded")
+        self.assertLess(
+            after.content.index(b"<code>one</code>"),
+            after.content.index(b"<code>two</code>"),
+        )
+        # The CLI exports in recorded order. HTML presents the plan in its own order.
+        self.assertEqual(
+            [a["case_id"] for a in self.client.get(self.download).json()["attempts"]],
+            ["two", "one"],
+        )
+
+    def test_legacy_invalid_and_conflicting_plans_keep_the_attempts(self):
+        record(self.run)
+        record(
+            self.run,
+            "other",
+            result="timeout",
+            observed_verdict=None,
+            failure_reason="No verdict.",
+        )
+        for suite, state in (
+            (None, "Completion unknown"),
+            ({"cases": []}, "Invalid saved plan"),
+            (["invalid"], "Invalid saved plan"),
+            (PLAN, "Outside the saved plan"),
+        ):
+            with self.subTest(state=state, suite=suite):
+                self.run.check_suite = suite
+                self.run.save(update_fields=["check_suite"])
+                page = self.client.get(self.path)
+                self.assertContains(page, state)
+                self.assertContains(page, "No verdict.")
+                self.assertContains(page, "Verdict unknown")
+                self.assertContains(page, "<code>other</code>")
+                self.assertContains(
+                    page, "Incomplete run", count=int(suite is not None)
+                )
+                self.assertContains(
+                    page, "No attempt recorded", count=int(suite == PLAN)
+                )
+                output = StringIO()
+                call_command("export_run", str(self.run.pk), stdout=output)
+                self.assertEqual(
+                    self.client.get(self.download).content, output.getvalue().encode()
+                )
+
+    def test_conflicting_expectations_remain_distinct_at_equal_counts(self):
+        record(self.run, expected_status=200, observed_status=200)
+        record(
+            self.run,
+            "two",
+            expected_status=200,
+            expected_verdict="FAIL",
+            observed_status=200,
+            observed_verdict="PASS",
+            result="mismatch",
+            failure_reason="Unexpected OrbiRig verdict.",
+        )
+        page = self.client.get(self.path)
+        self.assertContains(page, "2 of 2 cases recorded")
+        self.assertContains(page, "Incomplete run")
+        self.assertContains(page, "The attempts differ from the saved plan")
+        self.assertContains(page, "Plan expected HTTP 202 and PASS.")
+        self.assertContains(page, "HTTP 200", count=4)
+        self.assertContains(page, "Mismatch")
+        self.assertContains(page, "Unexpected OrbiRig verdict.")
+
+    def test_complete_plan_does_not_imply_a_match_or_a_known_verdict(self):
+        record(self.run)
+        attempt = record(self.run, "two", expected_status=200, expected_verdict="FAIL")
+        for result, label, status, verdict in (
+            ("mismatch", "Mismatch", 503, "FAIL"),
+            ("timeout", "Timeout", 200, None),
+            ("timeout", "Timeout", None, None),
+            ("request_failed", "Request failed", None, None),
+            ("unusable_response", "Unusable response", 200, None),
+        ):
+            with self.subTest(result=result, status=status):
+                attempt.result = result
+                attempt.observed_status = status
+                attempt.observed_verdict = verdict
+                attempt.failure_reason = f"Diagnostic for {result}"
+                attempt.save()
+                page = self.client.get(self.path)
+                self.assertContains(page, '<span class="coverage">Complete</span>')
+                self.assertContains(page, "1 matched")
+                self.assertContains(page, f'data-result="{result}">{label}</strong>')
+                self.assertContains(
+                    page, f"HTTP {status or 'unknown'}", count=2 if status == 200 else 1
+                )
+                self.assertContains(
+                    page, f"Verdict {verdict or 'unknown'}", count=2 if verdict else 1
+                )
+                self.assertContains(page, attempt.failure_reason)
+                self.assertNotContains(page, "No attempt recorded")
+                report = self.client.get(self.download).json()
+                self.assertEqual(report["completion"]["status"], "complete")
+                self.assertEqual(report["attempts"][1]["result"], result)
+                self.assertEqual(
+                    report["attempts"][1]["observed"],
+                    {"http_status": status, "verdict": verdict},
+                )
+
+    def test_saved_text_is_escaped_in_the_run_and_history(self):
+        value = '<script>alert("evidence")</script>'
+        self.run.supplied_release_label = value
+        self.run.target = TARGET + value
+        self.run.check_suite["cases"][0]["telemetry_mode"] = value
+        self.run.save()
+        record(
+            self.run,
+            result="request_failed",
+            observed_status=None,
+            observed_verdict=None,
+            failure_reason=value,
+        )
+        CheckRun.objects.create(target=TARGET)
+        for path, count in ((self.path, 4), ("/", 2)):
+            page = self.client.get(path)
+            self.assertNotContains(page, value)
+            self.assertContains(
+                page,
+                "&lt;script&gt;alert(&quot;evidence&quot;)&lt;/script&gt;",
+                count=count,
+            )
+            self.assertContains(page, "Request failed")
+        self.assertEqual(
+            self.client.get(self.download).json()["target"]["supplied_release_label"],
+            value,
+        )
+
+    def test_detail_and_history_are_read_only(self):
+        for path in ("/", self.path):
+            with self.subTest(path=path):
+                self.assertEqual(self.client.head(path).status_code, 200)
+                self.assertIn("no-store", self.client.get(path)["Cache-Control"])
+                for method in ("POST", "PUT", "PATCH", "DELETE"):
+                    self.assertEqual(self.client.generic(method, path).status_code, 405)
+        self.assertEqual(CheckRun.objects.get(), self.run)
+        self.assertFalse(CheckAttempt.objects.exists())
+
+    def test_invalid_or_unknown_id_never_selects_the_latest_run(self):
+        for value in ("invalid", uuid4()):
+            page = self.client.get(f"/runs/{value}/")
+            self.assertContains(page, "Page not found", status_code=404)
+            self.assertContains(page, 'href="/">Open the latest run', status_code=404)
+            self.assertNotIn(str(self.run.pk).encode(), page.content)
+
+    def test_history_limits_and_ties_do_not_affect_direct_links(self):
+        record(self.run)
+        start = now()
+        for index in range(1, 23):
+            run = CheckRun.objects.create(
+                id=UUID(int=index), target=TARGET, started_at=start
+            )
+            record(run)
+        page = self.client.get("/")
+        self.assertEqual(page.context["latest_run"], run)
+        self.assertEqual(len(page.context["recent_attempts"]), 20)
+        self.assertNotContains(page, self.path)
+        self.assertContains(self.client.get(self.path), "1 of 2 cases recorded")

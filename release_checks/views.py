@@ -1,3 +1,5 @@
+from collections import Counter
+
 from django.db import transaction
 from django.db.models import Exists, OuterRef
 from django.http import HttpResponse
@@ -6,7 +8,8 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_safe
 
 from .models import CheckAttempt, CheckRun
-from .reports import run_progress, serialise_run
+from .report_contract import REPORT_SCHEMA_VERSION, saved_expectations
+from .reports import case_rows, run_progress, serialise_run
 
 RECENT_LIMIT = 20
 
@@ -28,10 +31,33 @@ def download_report(request, run_id):
     )
 
 
+def _run_context(run, attempts):
+    suite = run.saved_suite
+    valid_suite = suite if saved_expectations(suite) is not None else None
+    rows = case_rows(valid_suite, attempts)
+    return {
+        "run": run,
+        "suite": valid_suite,
+        "rows": rows,
+        "conflict": valid_suite is not None
+        and any(row.planned is None or row.conflicting_expectations for row in rows),
+        "progress": run_progress(suite, attempts),
+        "counts": Counter(a.result for a in attempts),
+        "schema_version": REPORT_SCHEMA_VERSION,
+    }
+
+
 @require_safe
+@never_cache
+def saved_run(request, run_id):
+    run, attempts = _saved_run(run_id)
+    return render(request, "release_checks/results.html", _run_context(run, attempts))
+
+
+@require_safe
+@never_cache
 def results(request):
     latest_attempts = []
-    latest_progress = None
     recent_attempts = []
     recent_empty_runs = []
     # Saving a first attempt moves the run between the two history lists.
@@ -39,7 +65,6 @@ def results(request):
         latest_run = CheckRun.objects.order_by("-started_at", "-pk").first()
         if latest_run is not None:
             latest_attempts = list(latest_run.attempts.order_by("pk"))
-            latest_progress = run_progress(latest_run.saved_suite, latest_attempts)
             recent_attempts = list(
                 CheckAttempt.objects.exclude(run=latest_run)
                 .select_related("run")
@@ -58,14 +83,12 @@ def results(request):
             )
             for run in recent_empty_runs:
                 run.progress = run_progress(run.saved_suite, [])
-    return render(
-        request,
-        "release_checks/results.html",
-        {
-            "latest_run": latest_run,
-            "latest_attempts": latest_attempts,
-            "latest_progress": latest_progress,
-            "recent_attempts": recent_attempts,
-            "recent_empty_runs": recent_empty_runs,
-        },
-    )
+    context = {
+        "latest_run": latest_run,
+        "latest_attempts": latest_attempts,
+        "recent_attempts": recent_attempts,
+        "recent_empty_runs": recent_empty_runs,
+    }
+    if latest_run is not None:
+        context.update(_run_context(latest_run, latest_attempts))
+    return render(request, "release_checks/results.html", context)

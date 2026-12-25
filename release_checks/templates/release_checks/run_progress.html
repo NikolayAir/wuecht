@@ -1,10 +1,8 @@
-{% if progress.status == "unknown" %}
-    <strong>Expected cases unknown</strong>
-{% elif progress.status == "incomplete" %}
-    <strong class="incomplete">Incomplete run</strong>
-{% endif %}
-{% if progress.expected_cases is None %}
-    <span>{{ progress.recorded_cases }} case{{ progress.recorded_cases|pluralize }} recorded</span>
-{% else %}
-    <span>{{ progress.recorded_cases }} of {{ progress.expected_cases }} cases recorded</span>
-{% endif %}
+<div class="progress">
+    {% if progress.status == "unknown" %}
+        <strong>Expected cases unknown</strong>
+    {% elif progress.status == "incomplete" %}
+        <strong class="warning">Incomplete run</strong>
+    {% endif %}
+    {% include "release_checks/count.html" %}
+</div>
