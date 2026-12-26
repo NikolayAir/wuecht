@@ -86,6 +86,15 @@ class ReleaseCheckTests(TestCase):
             call_command("check_release", stdout=output)
         return output.getvalue()
 
+    def _assert_values(self, page, label, status, verdict, *, count=1):
+        self.assertContains(
+            page,
+            f'<td><span class="compact" aria-hidden="true">{label}</span>'
+            f"<span>HTTP {status}</span><span>Verdict {verdict}</span></td>",
+            count=count,
+            html=True,
+        )
+
     def test_expected_pair_is_saved_and_displayed_as_two_matches(self):
         output = self._run_release(
             safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
@@ -120,22 +129,13 @@ class ReleaseCheckTests(TestCase):
 
         page = self.client.get("/")
         self.assertContains(page, str(run.pk))
-        self.assertContains(page, FIXTURE_TARGET)
+        self.assertIn(FIXTURE_TARGET, page.content.decode().replace("<wbr>", ""))
         self.assertContains(page, " UTC")
         self.assertContains(page, "2 of 2 cases recorded", count=1)
-        self.assertNotContains(page, "Incomplete run")
-        self.assertContains(
-            page,
-            "<td><span>HTTP 200</span><span>Verdict PASS</span></td>",
-            count=2,
-            html=True,
-        )
-        self.assertContains(
-            page,
-            "<td><span>HTTP 200</span><span>Verdict FAIL</span></td>",
-            count=2,
-            html=True,
-        )
+        self.assertNotContains(page, "Coverage incomplete")
+        for label in ("Expected", "Observed"):
+            self._assert_values(page, label, 200, "PASS")
+            self._assert_values(page, label, 200, "FAIL")
         self.assertContains(
             page,
             '<strong class="result" data-result="match">Matched</strong>',
@@ -191,11 +191,7 @@ class ReleaseCheckTests(TestCase):
             ],
         )
         page = self.client.get("/")
-        self.assertContains(
-            page,
-            "<td><span>HTTP unknown</span><span>Verdict unknown</span></td>",
-            html=True,
-        )
+        self._assert_values(page, "Observed", "unknown", "unknown")
         self.assertContains(
             page,
             '<strong class="result" data-result="timeout">Timeout</strong>',
@@ -216,11 +212,7 @@ class ReleaseCheckTests(TestCase):
         self.assertEqual(attempt.observed_status, 200)
         self.assertIsNone(attempt.observed_verdict)
         self.assertEqual(attempt.result, "timeout")
-        self.assertContains(
-            self.client.get("/"),
-            "<td><span>HTTP 200</span><span>Verdict unknown</span></td>",
-            html=True,
-        )
+        self._assert_values(self.client.get("/"), "Observed", 200, "unknown")
 
     def test_unexpected_status_fails_with_a_matching_verdict(self):
         with self.assertRaisesMessage(CommandError, "1 of 2 checks failed"):
@@ -411,9 +403,13 @@ class ReleaseCheckTests(TestCase):
             [("telemetry-agrees", "PASS", "match")],
         )
         page = self.client.get("/")
-        self.assertContains(page, "Incomplete run", count=1)
+        self.assertContains(page, "Coverage incomplete", count=1)
         self.assertContains(page, "1 of 2 cases recorded", count=1)
-        self.assertNotContains(page, "telemetry-contradicts")
+        self.assertContains(page, "telemetry-contradicts", count=1)
+        self._assert_values(page, "Expected", 200, "FAIL")
+        self.assertContains(page, "No attempt recorded", count=1)
+        self.assertContains(page, 'class="result"', count=1)
+        self.assertNotContains(page, "Verdict unknown")
 
         self._run_release(
             safe_telemetry=httpx.Response(200, json={"outcome": "PASS"}),
@@ -421,7 +417,7 @@ class ReleaseCheckTests(TestCase):
         )
         page = self.client.get("/")
         self.assertContains(page, "2 of 2 cases recorded", count=1)
-        self.assertContains(page, "Incomplete run", count=1)
+        self.assertContains(page, "Coverage incomplete", count=1)
         self.assertContains(page, "1 of 2 cases recorded", count=1)
         self.assertEqual(
             [attempt.run_id for attempt in page.context["recent_attempts"]],
@@ -450,8 +446,9 @@ class ReleaseCheckTests(TestCase):
             [attempt.run_id for attempt in page.context["recent_attempts"]],
             [previous.pk, previous.pk],
         )
-        self.assertContains(page, str(previous.pk), count=2)
-        self.assertContains(page, str(latest.pk), count=1)
+        for run, count in ((previous, 2), (latest, 1)):
+            self.assertContains(page, f'href="/runs/{run.pk}/"', count=count)
+            self.assertContains(page, f"<code>{run.pk}</code>", count=count)
 
     def test_run_interrupted_before_its_first_case_stays_visible(self):
         with self.assertRaises(KeyboardInterrupt):
@@ -463,7 +460,9 @@ class ReleaseCheckTests(TestCase):
         interrupted = CheckRun.objects.get()
         self.assertFalse(interrupted.attempts.exists())
         page = self.client.get("/")
-        self.assertContains(page, str(interrupted.pk), count=1)
+        self.assertContains(page, f'href="/runs/{interrupted.pk}/"', count=1)
+        self.assertContains(page, "No attempt recorded", count=2)
+        self.assertNotContains(page, 'class="result"')
         self.assertContains(page, "0 of 2 cases recorded", count=1)
         self.assertNotContains(page, "Recent runs without recorded cases")
 
@@ -474,9 +473,10 @@ class ReleaseCheckTests(TestCase):
         page = self.client.get("/")
         self.assertContains(page, "2 of 2 cases recorded", count=1)
         self.assertContains(page, "Recent runs without recorded cases", count=1)
-        self.assertContains(page, str(interrupted.pk), count=1)
+        self.assertContains(page, f'href="/runs/{interrupted.pk}/"', count=1)
+        self.assertContains(page, f"<code>{interrupted.pk}</code>", count=1)
         self.assertContains(page, "0 of 2 cases recorded", count=1)
-        self.assertContains(page, "Incomplete run", count=1)
+        self.assertContains(page, "Coverage incomplete", count=1)
         self.assertEqual(list(page.context["recent_empty_runs"]), [interrupted])
 
     def test_only_twenty_earlier_runs_without_attempts_are_displayed(self):
@@ -493,7 +493,15 @@ class ReleaseCheckTests(TestCase):
         self.assertNotContains(page, str(runs[0].pk))
 
     def test_empty_page_and_read_only_methods(self):
-        self.assertContains(self.client.get("/"), "No checks have run.")
+        page = self.client.get("/")
+        self.assertContains(page, "No saved runs in this database")
+        self.assertNotContains(page, "Latest run")
+        self.assertContains(
+            page, "<code>uv run --locked python manage.py check_release</code>"
+        )
+        self.assertContains(
+            page, "<code>docker compose exec web python manage.py check_release</code>"
+        )
         self.assertEqual(self.client.head("/").status_code, 200)
         self.assertEqual(self.client.post("/").status_code, 405)
         self.assertFalse(CheckRun.objects.exists())

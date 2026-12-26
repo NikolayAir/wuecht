@@ -17,7 +17,7 @@ from .models import CheckRun
 from .orbirig import CASES, snapshot_suite
 
 
-def _read_during_insert():
+def _read_during_insert(detail):
     call_command("migrate", verbosity=0)
     with connection.cursor() as cursor:
         cursor.execute("PRAGMA journal_mode=WAL")
@@ -33,19 +33,26 @@ def _read_during_insert():
         target=target, started_at=start + timedelta(seconds=1), check_suite=suite
     )
     client = Client(HTTP_HOST="localhost")
-    run_id = str(earlier.pk)
-    before = client.get("/").content.decode()
-    assert before.count(run_id) == 1 and "0 of 2 cases recorded" in before
+    permalink = f"/runs/{earlier.pk}/"
+    link = f'href="{permalink}"'
+    path = permalink if detail else "/"
+    before = client.get(path).content.decode()
+    assert before.count(link) == 1 and "0 of 2 cases recorded" in before
 
-    read_attempts = False
+    first_read = False
     inserted = False
 
     def interleave(execute, sql, params, many, context):
-        nonlocal read_attempts, inserted
-        if 'FROM "release_checks_checkattempt"' in sql and "INNER JOIN" in sql:
-            read_attempts = True
-        if "NOT EXISTS" in sql:
-            assert read_attempts and not inserted
+        nonlocal first_read, inserted
+        attempts = 'FROM "release_checks_checkattempt"' in sql
+        if detail:
+            first_read |= 'FROM "release_checks_checkrun"' in sql
+            second_read = attempts
+        else:
+            first_read |= attempts and "INNER JOIN" in sql
+            second_read = "NOT EXISTS" in sql
+        if second_read:
+            assert first_read and not inserted
             with (
                 closing(
                     sqlite3.connect(connection.settings_dict["NAME"], timeout=1)
@@ -63,17 +70,21 @@ def _read_during_insert():
         return execute(sql, params, many, context)
 
     with connection.execute_wrapper(interleave):
-        during = client.get("/").content.decode()
-    assert inserted, "The writer must commit between the history reads."
-    assert during.count(run_id) == 1, "The earlier run disappeared from the report."
-    assert "Recent runs without recorded cases" in during
-    after = client.get("/").content.decode()
-    assert after.count(run_id) == 1 and "1 of 2 cases recorded" in after
+        during = client.get(path).content.decode()
+    assert inserted, "The writer must commit between the report reads."
+    assert during == before, "The report must retain the pre-insert snapshot."
+    after = client.get(path).content.decode()
+    assert after.count(link) == 1 and "1 of 2 cases recorded" in after
+    if detail:
+        assert during.count("No attempt recorded") == 2
+        assert after.count("No attempt recorded") == 1
+    else:
+        assert "Recent runs without recorded cases" in during
     assert "Recent runs without recorded cases" not in after
 
 
 class ReportHistoryTests(SimpleTestCase):
-    def test_first_attempt_committed_during_a_report_appears_on_the_next_read(self):
+    def _check_insert(self, *, detail):
         # A file-backed database allows an independent writer to commit in WAL mode.
         with TemporaryDirectory() as directory:
             result = subprocess.run(
@@ -82,7 +93,7 @@ class ReportHistoryTests(SimpleTestCase):
                     "-c",
                     "import django; django.setup(); "
                     "from release_checks.test_history import _read_during_insert; "
-                    "_read_during_insert()",
+                    f"_read_during_insert({detail!r})",
                 ],
                 cwd=settings.BASE_DIR,
                 env=os.environ
@@ -95,3 +106,9 @@ class ReportHistoryTests(SimpleTestCase):
                 timeout=15,
             )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_first_attempt_committed_during_a_report_appears_on_the_next_read(self):
+        self._check_insert(detail=False)
+
+    def test_selected_run_reads_its_plan_and_attempts_from_one_snapshot(self):
+        self._check_insert(detail=True)

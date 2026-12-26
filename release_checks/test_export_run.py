@@ -17,7 +17,7 @@ from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connection
-from django.test import SimpleTestCase, TestCase
+from django.test import Client, SimpleTestCase, TestCase
 
 from .models import CheckAttempt, CheckRun
 
@@ -72,7 +72,14 @@ def _save_run(attempts=2):
     return run
 
 
-def _export_during_write(change):
+def _download_after_later_run(run_id):
+    CheckRun.objects.create(target="https://later.example.test")
+    response = Client(HTTP_HOST="localhost").get(f"/runs/{run_id}/report.json")
+    assert response.status_code == 200
+    sys.stdout.buffer.write(response.content)
+
+
+def _export_during_write(change, *, download=False):
     call_command("migrate", verbosity=0)
     with connection.cursor() as cursor:
         assert cursor.execute("PRAGMA journal_mode=WAL").fetchone() == ("wal",)
@@ -115,7 +122,12 @@ def _export_during_write(change):
 
     output = OutputOutsideTransaction()
     with connection.execute_wrapper(interleave):
-        call_command("export_run", str(run.pk), stdout=output)
+        if download:
+            response = Client(HTTP_HOST="localhost").get(f"/runs/{run.pk}/report.json")
+            assert response.status_code == 200
+            output.write(response.content.decode())
+        else:
+            call_command("export_run", str(run.pk), stdout=output)
     assert wrote, "The writer must commit between the run and attempt queries"
     print(output.getvalue(), end="")
 
@@ -181,6 +193,21 @@ class ExportProcessTests(SimpleTestCase):
 
     def _export(self, run_id, **options):
         return self._invoke("manage.py", "export_run", str(run_id), **options)
+
+    def test_download_matches_standalone_export_after_a_later_run(self):
+        run_id = self._seed()
+        original = self._export(run_id)
+        self.assertEqual(original.returncode, 0, original.stderr)
+        self.assertTrue(original.stdout.endswith(b"}\n"))
+        self.assertEqual(json.loads(original.stdout)["run_id"], run_id)
+        response = self._invoke(
+            "-c",
+            DJANGO_SETUP
+            + "from release_checks.test_export_run import _download_after_later_run; "
+            + f"_download_after_later_run({run_id!r})",
+        )
+        self.assertEqual(response.returncode, 0, response.stderr)
+        self.assertEqual(response.stdout, original.stdout)
 
     def _assert_database_error(self, database, run_id, *operations):
         result = self._export(run_id, WUECHT_DB_PATH=str(database))
@@ -336,12 +363,12 @@ class ExportProcessTests(SimpleTestCase):
                 self.assertIn(b"Could not write JSON report to stdout", result.stderr)
                 self.assertIn(b"No space left on device", result.stderr)
 
-    def _interleaved_report(self, change):
+    def _interleaved_report(self, change, *, download=False):
         result = self._invoke(
             "-c",
             DJANGO_SETUP
             + "from release_checks.test_export_run import _export_during_write; "
-            + f"_export_during_write({change!r})",
+            + f"_export_during_write({change!r}, download={download!r})",
         )
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         return json.loads(result.stdout)
@@ -353,6 +380,14 @@ class ExportProcessTests(SimpleTestCase):
         result = self._export(before["run_id"])
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["completion"]["status"], "complete")
+
+    def test_download_reads_one_snapshot_while_an_attempt_is_saved(self):
+        during = self._interleaved_report("append", download=True)
+        self.assertEqual(during["completion"]["status"], "incomplete")
+        self.assertEqual([a["case_id"] for a in during["attempts"]], ["first"])
+        after = self._export(during["run_id"])
+        self.assertEqual(after.returncode, 0, after.stderr)
+        self.assertEqual(json.loads(after.stdout)["completion"]["status"], "complete")
 
     def test_delete_between_queries_does_not_remove_attempts_from_snapshot(self):
         before = self._interleaved_report("delete")

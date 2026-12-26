@@ -1,0 +1,39 @@
+{% load report_values %}
+{% if attempt %}
+    <td>
+        <span class="compact" aria-hidden="true">Expected</span>
+        <span>HTTP {{ attempt.expected_status }}</span>
+        <span>Verdict {{ attempt.expected_verdict }}</span>
+        {% if row.conflicting_expectations %}
+            <span class="warning">Plan expected HTTP {{ row.planned.expected.http_status }} and {{ row.planned.expected.verdict }}.</span>
+        {% endif %}
+    </td>
+    <td>
+        <span class="compact" aria-hidden="true">Observed</span>
+        <span{% if "http_status" in attempt.differences %} class="difference"{% endif %}>HTTP {{ attempt.observed_status|default_if_none:"unknown" }}</span>
+        <span{% if "verdict" in attempt.differences %} class="difference"{% endif %}>Verdict {{ attempt.observed_verdict|default_if_none:"unknown" }}</span>
+    </td>
+    <td class="outcome">
+        <span class="compact" aria-hidden="true">Wuecht result</span>
+        {% if attempt.warning %}
+            <strong class="result" data-result="inconsistent">Inconsistent result</strong>
+            <span class="detail">Recorded result: {{ attempt.result }}</span>
+            <span class="warning">{{ attempt.warning }}</span>
+        {% else %}
+            <strong class="result" data-result="{{ attempt.result }}">{{ attempt.get_result_display }}</strong>
+        {% endif %}
+        {% if attempt.failure_reason %}<span class="detail">{{ attempt.failure_reason }}</span>{% endif %}
+    </td>
+    <td class="checked">
+        <span class="compact" aria-hidden="true">Start (UTC)</span>
+        <time datetime="{{ attempt.started_at|date:'c' }}">{{ attempt.started_at|date:"H:i:s" }}<span class="detail">{{ attempt.started_at|date:"j M Y" }}</span></time>
+    </td>
+    <td class="duration"><span class="compact" aria-hidden="true">Duration</span>{{ attempt.elapsed_ms|duration }}</td>
+{% else %}
+    <td>
+        <span class="compact" aria-hidden="true">Expected</span>
+        <span>HTTP {{ row.planned.expected.http_status }}</span>
+        <span>Verdict {{ row.planned.expected.verdict }}</span>
+    </td>
+    <td class="missing" colspan="4">No attempt recorded</td>
+{% endif %}
