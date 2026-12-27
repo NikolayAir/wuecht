@@ -1,0 +1,10 @@
+{% if progress.conflict or not progress.planned %}
+    <span>{{ progress.recorded_cases }} attempt{{ progress.recorded_cases|pluralize }} recorded</span>
+    {% if progress.conflict %}
+        <span>{{ progress.planned }} case{{ progress.planned|pluralize }} planned{% if progress.missing %}, {{ progress.missing }} missing{% endif %}</span>
+        {% if progress.outside %}<span>{{ progress.outside }} outside the plan</span>{% endif %}
+        {% if progress.disagreements %}<span>{{ progress.disagreements }} case{{ progress.disagreements|pluralize }} with different expectations</span>{% endif %}
+    {% endif %}
+{% else %}
+    <span>{{ progress.recorded_cases }} of {{ progress.planned }} case{{ progress.planned|pluralize }} recorded</span>
+{% endif %}

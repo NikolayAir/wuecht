@@ -91,10 +91,9 @@ class Command(BaseCommand):
             ) from exc
         self._write_report(serialise_run(run, attempts))
 
-    def _write_report(self, report):
+    def _write_report(self, data):
         # Django 5.2's OutputWrapper discards the underlying write count.
         stream = self.stdout._out
-        data = report + "\n"
         try:
             if (
                 self._called_from_command_line

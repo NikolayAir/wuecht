@@ -1,47 +1,77 @@
-<div class="table-scroll" role="region" aria-labelledby="{{ heading }}" tabindex="0">
-    <table>
-        <thead>
-            <tr>
-                <th scope="col">Case</th>
-                <th scope="col">Checked at</th>
-                {% if show_run %}<th scope="col">Run and target</th>{% endif %}
-                <th scope="col">Expected from OrbiRig</th>
-                <th scope="col">Observed from OrbiRig</th>
-                <th scope="col">Wuecht result</th>
-                <th scope="col">Duration</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for attempt in attempts %}
-                <tr>
-                    <th scope="row"><code>{{ attempt.case }}</code></th>
-                    <td>
-                        <time datetime="{{ attempt.started_at|date:'c' }}">
-                            {{ attempt.started_at|date:"Y-m-d H:i:s" }} UTC
-                        </time>
-                    </td>
-                    {% if show_run %}
-                        <td>
-                            <code>{{ attempt.run_id }}</code>
-                            <code class="detail">{{ attempt.run.target }}</code>
-                            {% include "release_checks/run_progress.html" with progress=attempt.progress only %}
-                        </td>
-                    {% endif %}
-                    <td>
-                        <span>HTTP {{ attempt.expected_status }}</span>
-                        <span>Verdict {{ attempt.expected_verdict }}</span>
-                    </td>
-                    <td>
-                        <span>HTTP {{ attempt.observed_status|default_if_none:"unknown" }}</span>
-                        <span>Verdict {{ attempt.observed_verdict|default_if_none:"unknown" }}</span>
-                    </td>
-                    <td>
-                        <strong class="result" data-result="{{ attempt.result }}">{{ attempt.get_result_display }}</strong>
-                        {% if attempt.failure_reason %}<span class="detail">{{ attempt.failure_reason }}</span>{% endif %}
-                    </td>
-                    <td class="duration">{{ attempt.elapsed_ms }} ms</td>
-                </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-</div>
+{% load report_values %}
+<section class="history" aria-labelledby="history">
+    <h2 id="history" tabindex="-1">Recent attempts from previous runs</h2>
+    {% if recent_attempts %}
+        <div class="sheet">
+            <table class="previous" aria-labelledby="history">
+                <thead>
+                    <tr>
+                        <th scope="col">Case</th>
+                        <th scope="col">Run and target</th>
+                        <th scope="col">Expected</th>
+                        <th scope="col">Observed</th>
+                        <th scope="col">Wuecht result</th>
+                        <th scope="col">Start (UTC)</th>
+                        <th scope="col">Duration</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for attempt in recent_attempts %}
+                        <tr>
+                            <th scope="row">
+                                <code>{{ attempt.case }}</code>
+                                {% if attempt.progress.conflict and not attempt.row.planned %}
+                                    <span class="warning">Outside the saved plan</span>
+                                {% endif %}
+                                {% include "release_checks/run_progress.html" with progress=attempt.progress only %}
+                            </th>
+                            <td class="previous-run">
+                                <a href="{% url 'saved_run' attempt.run_id %}"><span class="sr-only">Open run </span><code>{{ attempt.run_id }}</code></a>
+                                <code class="detail">{{ attempt.run.target|break_url }}</code>
+                            </td>
+                            {% include "release_checks/comparison.html" with row=attempt.row %}
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% else %}
+        <p>No earlier attempts.</p>
+    {% endif %}
+</section>
+{% if recent_empty_runs %}
+    <section class="history" aria-labelledby="recent-empty">
+        <h2 id="recent-empty">Recent runs without recorded cases</h2>
+        <div class="sheet">
+            <table class="no-attempts" aria-labelledby="recent-empty">
+                <thead>
+                    <tr>
+                        <th scope="col">Run ID</th>
+                        <th scope="col">Started</th>
+                        <th scope="col">Target</th>
+                        <th scope="col">Progress</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for earlier in recent_empty_runs %}
+                        <tr>
+                            <th scope="row">
+                                <span class="compact" aria-hidden="true">Run ID</span>
+                                <a href="{% url 'saved_run' earlier.pk %}"><span class="sr-only">Open run </span><code>{{ earlier.pk }}</code></a>
+                            </th>
+                            <td>
+                                <span class="compact" aria-hidden="true">Started</span>
+                                <time datetime="{{ earlier.started_at|date:'c' }}">{{ earlier.started_at|date:"j M Y, H:i:s" }} UTC</time>
+                            </td>
+                            <td>
+                                <span class="compact" aria-hidden="true">Target</span>
+                                <code>{{ earlier.target|break_url }}</code>
+                            </td>
+                            <td>{% include "release_checks/run_progress.html" with progress=earlier.progress only %}</td>
+                        </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </section>
+{% endif %}

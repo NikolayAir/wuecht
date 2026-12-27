@@ -1,0 +1,9 @@
+{% extends "release_checks/base.html" %}
+{% block title %}Page not found{% endblock %}
+{% block content %}
+    <section class="empty">
+        <h1>Page not found</h1>
+        <p>Check the address and make sure the run ID belongs to this local database.</p>
+        <a href="{% url 'results' %}">Open the latest run</a>
+    </section>
+{% endblock %}
